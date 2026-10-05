@@ -1,27 +1,36 @@
 # Hướng dẫn sử dụng board AP Process
 
-**Đối tượng:** người đề nghị chi, Giám đốc, Kế toán và người vận hành.  
-**Giao diện hướng dẫn:** Trello Web trên desktop.  
-**Cách dùng tài liệu:** đọc các bước bằng text; thay các placeholder `[Ảnh ...]` bằng ảnh chụp đã che dữ liệu nhạy cảm.
+Board: https://trello.com/b/A77v8ih9/
+Version: 0.0.1
+Last Updated: 5/Oct/2026 08:00
 
-> **Trạng thái vận hành:** Theo xác nhận của chủ board ngày 03/10/2026, board đang dùng có nút `Trigger Get Total`, tự chạy khi card được chuyển vào `Paid`, và cron 19:00 giờ Việt Nam. Khi host ngủ do ít hoạt động, lượt đầu có thể mất khoảng 50–60 giây để khởi động; chờ tối đa 3 phút trước khi báo lỗi. Hướng dẫn này không lưu URL, credentials hoặc nội dung giao dịch.
+## 1. Trước khi thao tác: join board + authorize hai Power-Up
 
-## 1. Trước khi thao tác: authorize hai Power-Up
+Bấm tham gia board
+**[Ảnh 0 — Tham gia board]**
+![join-board](assets/user-guide/join-board.png)
 
 Board cần có **Amazing Fields** và **Card History**. Board owner/admin bật cả hai Power-Up trên board; mỗi người dùng cần mở từng icon trên toolbar và hoàn tất authorize theo hướng dẫn Trello trước khi dùng:
 
-1. Mở icon **Amazing Fields** và authorize tài khoản. Dùng Power-Up này để xem/nhập các field của phiếu.
-2. Mở icon **Card History** và authorize tài khoản. Dùng Power-Up này để xem lịch sử thay đổi title và Description khi cần truy vết.
-3. Nếu không thấy icon, không có quyền authorize hoặc quá trình bị lỗi, báo board owner/admin; không dùng tài khoản của người khác.
+1. Dùng tài khoản Trello của mình, không dùng qua tài khoản của người khác.
+2. Mở icon **Amazing Fields** và authorize tài khoản. Dùng Power-Up này để xem/nhập các field của phiếu.
+3. Mở icon **Card History** và authorize tài khoản. Dùng Power-Up này để xem lịch sử thay đổi title và Description khi cần truy vết.
+4. Nếu không thấy icon, không có quyền authorize hoặc quá trình bị lỗi, báo board owner/admin; không dùng tài khoản của người khác.
 
-`Amazing Fields` chứa dữ liệu có cấu trúc mà service dùng để tính. `Card History` hỗ trợ truy vết thay đổi; nó không thay thế comment bàn giao hay các field Amazing Fields.
+`Amazing Fields` chứa dữ liệu có cấu trúc mà service dùng để tính. `Card History` hỗ trợ truy vết thay đổi;
 
 **[Ảnh 1 — Toolbar có hai icon Amazing Fields và Card History]**  
 ![authorize plugin](assets/user-guide/authorize-plugin.png)
 
-**[Ảnh 2 — Màn hình sau khi authorize từng Power-Up]**
-![plugin-after-authorize](assets/user-guide/plugin-after-authorize.png)
+**[Ảnh 2 — Màn hình authorize từng Power-Up]**
+![authorize-plugin-1](assets/user-guide/authorize-plugin-1.png)
 
+**[Ảnh 3 — Authorize Plugin]**
+![authorize-card-history](assets/user-guide/authorize-card-history.png)
+![authorize-card-history](assets/user-guide/authorize-card-history-1.png)
+
+**[Ảnh 4 — Màn hình sau khi authorize từng Power-Up]**
+![plugin-after-authorize](assets/user-guide/plugin-after-authorize.png)
 
 ## 2. Ai làm gì
 
@@ -30,15 +39,18 @@ Board cần có **Amazing Fields** và **Card History**. Board owner/admin bật
 | Người đề nghị chi | Tạo ticket ở `Draft`, tự assign, ghi rõ mục đích/người nhận, nhập các field đề nghị, đính kèm chứng từ và gửi sang `Requesting`.                                |
 | Giám đốc          | Review tính hợp lý và thông tin của đề nghị; duyệt hoặc yêu cầu bổ sung. Khi duyệt, chuyển sang `Approved` và bàn giao Kế toán.                                 |
 | Kế toán           | Kiểm tra nội dung/chứng từ và thông tin thanh toán ở `Approved`; sau khi thanh toán mới nhập Ngày thanh toán thực tế rồi chuyển sang `Paid`.                    |
-| Người vận hành    | Theo dõi lỗi service/Telegram, mở đúng ticket cần sửa và báo người phụ trách. Không sửa dữ liệu nguồn thay cho requester/Kế toán.                               |
+| Người vận hành    | Theo dõi lỗi service, mở đúng ticket cần sửa và báo người phụ trách. Không sửa dữ liệu nguồn thay cho requester/Kế toán.                                        |
 | Service           | Tự tính lại khi ticket được chuyển vào `Paid`; cron chạy lúc 19:00 giờ Việt Nam. Service chỉ cập nhật description card tổng, không duyệt hoặc sửa ticket nguồn. |
 
-Trello Free không khóa các thao tác theo vai trò. Nhóm cần tự tuân thủ luồng và để lại comment mỗi lần chuyển list, kể cả chuyển ngược để sửa.
+Trello không khóa các thao tác theo vai trò. Nhóm cần tự tuân thủ luồng và để lại comment mỗi lần chuyển list, kể cả chuyển ngược để sửa.
 
 **[Ảnh 3 — Các list Draft, Requesting, Approved, Paid và Discard trên board]**
 ![board-overview](assets/user-guide/board-overview.png)
 
 ## 3. Tạo một ticket đúng ở Draft
+
+Tạo ticket từ card template có sẵn.
+![create-card-from-template](assets/user-guide/create-card-from-template.png)
 
 ### 3.1 Đặt title và ghi Description
 
@@ -50,7 +62,7 @@ Dùng một format title thống nhất:
 
 `YYYY-MM` là kỳ đề nghị để dễ tìm ticket; **không quyết định tháng báo cáo**. Tháng báo cáo được tính từ Ngày thanh toán thực tế do Kế toán nhập sau này.
 
-Trong Description native của Trello, dùng các dòng sau để người duyệt và Kế toán biết khoản chi phục vụ việc gì, cho ai và chứng từ nào liên quan:
+Trong Description của Trello, dùng các dòng sau để người duyệt và Kế toán biết khoản chi phục vụ việc gì, cho ai và chứng từ nào liên quan:
 
 ```text
 Mục đích chi: <việc gì và vì sao cần>
@@ -125,15 +137,21 @@ Giám đốc không chuyển sang `Paid`; chỉ xác nhận đề nghị đượ
 - Nếu đã `Approved` mà mục đích, số tiền, hạng mục hoặc người nhận thay đổi, đưa về `Requesting` để Giám đốc review lại; sau đó assign/bàn giao Kế toán lần nữa.
 - Mọi lần chuyển list phải có comment. Không dùng label để thay đổi quy trình duyệt.
 
-### Approved → Paid: Kế toán thanh toán và ghi ngày thực tế
+### Approved -> Đi tiền: Thủ quỹ thanh toán và ghi ngày thực tế
+
+Thứ 4 mỗi tuần sẽ là ngày đi tiền cho tất cả khoảng chi trong tuần.
+1. Thủ quỹ kiểm tra lại Description, chứng từ, số tiền, loại chi phí và phương thức thực tế.
+2. Chỉ sau khi đã thanh toán, Thủy quỹ nhập **Ngày thanh toán gồm cả ngày và giờ thực chi** trong Amazing Fields.
+3. Sau khi gắn **Ngày thanh toán**, gắn label "Đã chi" vào ticket
+4. Comment xác nhận đã thanh toán, ngày/giờ và phương thức; có thể @mention requester.
+5. Không move ticket sang Paid
+
+### Approved → Paid: Kế toán kiểm tra/đối chiếu 
 
 1. Kế toán kiểm tra lại Description, chứng từ, số tiền, loại chi phí và phương thức thực tế.
-2. Chỉ sau khi đã thanh toán, Kế toán nhập **Ngày thanh toán gồm cả ngày và giờ thực chi** trong Amazing Fields.
-3. Kiểm tra field đã lưu đúng rồi mới chuyển sang `Paid`.
-4. Comment xác nhận đã thanh toán, ngày/giờ và phương thức; có thể @mention requester.
-5. Giữ ticket đã Paid ở `Paid`. **Không archive, chuyển sang `Discard` hoặc xóa**, vì service cần đọc lại các khoản Paid.
-
-Theo cấu hình hiện tại, chuyển ticket vào `Paid` kích hoạt tính lại card tổng. Không cần bấm thêm nút cho từng ticket vừa Paid.
+2. Kiểm tra field đã lưu đúng rồi mới chuyển sang `Paid`.
+3. Comment xác nhận ticket hợp lệ, ngày/giờ và phương thức; có thể @mention thủ quỹ .
+4. Giữ ticket đã Paid ở `Paid`. **Không archive, chuyển sang `Discard` hoặc xóa**, vì service cần đọc lại các khoản Paid.
 
 ### Discard: phiếu không tiếp tục nhưng chưa thanh toán
 
@@ -147,15 +165,12 @@ Chỉ phiếu **chưa chi** mới được chuyển sang `Discard`. Comment lý 
 
 ## 5. Khi nào card tổng được cập nhật
 
-Theo xác nhận của chủ board, hiện có ba cách tự động/thủ công:
+Hiện có hai cách tự động/thủ công:
 
-1. **Tự động khi chuyển vào `Paid`:** một ticket vừa được chuyển vào Paid sẽ kích hoạt lượt tính lại.
-2. **Nút `Trigger Get Total`:** dùng để yêu cầu cập nhật thủ công khi thật sự cần, chẳng hạn sau khi đã sửa dữ liệu và cần kiểm tra lại. Không bấm cho từng ticket và không bấm liên tục.
-3. **Cron hằng ngày lúc 19:00 giờ Việt Nam:** tự chạy theo lịch; người dùng không cần bấm nút để thay thế lượt chạy hằng ngày.
+1. **Nút `Trigger Get Total`:** dùng để yêu cầu cập nhật thủ công khi thật sự cần, chẳng hạn sau khi đã sửa dữ liệu và cần kiểm tra lại. Không bấm cho từng ticket và không bấm liên tục.
+2. **Tự dộng hằng ngày lúc 19:00 giờ Việt Nam:** tự chạy theo lịch; người dùng không cần bấm nút để thay thế lượt chạy hằng ngày.
 
-Service có thể ngủ khi không có request. Khi được gọi sau một khoảng không hoạt động, cold start thường mất khoảng **50–60 giây**. Chờ tối đa **3 phút** trước khi kết luận card chưa cập nhật.
-
-Không bấm `Trigger Get Total` cho từng ticket; chuyển vào Paid đã tự kích hoạt. Nếu Paid-trigger request trùng với lượt đang chạy, không giả định card tổng đã cập nhật ngay; kiểm tra dòng `Cập nhật`, để cron chạy hoặc bấm thủ công một lần sau khi lượt trước kết thúc. Không bấm lặp lại để “ép” cập nhật.
+Không bấm `Trigger Get Total` cho từng ticket;
 
 Sau lượt chạy, mở card **Tổng chi trong tháng** và kiểm tra:
 
@@ -188,7 +203,3 @@ Tháng tính báo cáo dựa trên Ngày thanh toán thực tế theo giờ Vi�
 - [ ] Attachments được đính kèm native Trello và có mô tả file dễ hiểu.
 - [ ] Requester tự assign; chỉ thêm `Cần bổ sung` hoặc `Urgent` khi đúng tình huống.
 - [ ] Comment/@mention và assignee được cập nhật khi chuyển giao.
-
-## 8. Ảnh minh họa cần bổ sung
-
-Ảnh nên chụp bằng card/test data giả hoặc che title, tên người, đơn vị, số tiền, attachment filename, URL và nội dung giao dịch thật. Các placeholder phía trên chỉ ra vị trí đặt ảnh; **không lưu screenshot chứa dữ liệu tài chính thật vào repository**.
