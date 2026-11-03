@@ -4,6 +4,8 @@ Board: https://trello.com/b/A77v8ih9/
 Version: 0.0.1
 Last Updated: 5/Oct/2026 08:00
 
+> **Ghi chú 03/11/2026:** Hướng dẫn dưới đây mô tả workflow/bản đang chạy. Bản cập nhật range/comment/số phiếu/`NO_INVOICE` đã implement local nhưng **chưa deploy hoặc nghiệm thu đầy đủ**; contract ở [specs](./specs.md), diễn giải Kế toán ở [specs-ke-toan](./specs-ke-toan.md). Sau triển khai, báo cáo thêm `Đợt tính`, `Tổng số card trong đợt tính`, count/chi không hóa đơn và đổi ngày/tháng sang dấu `-`. Không dùng guide này làm bằng chứng production đã hỗ trợ query mới.
+
 ## 1. Trước khi thao tác: join board + authorize hai Power-Up
 
 Bấm tham gia board
@@ -96,12 +98,12 @@ Tự assign mình vào ticket để thể hiện người đang đề nghị và
 
 Đính kèm file/link hỗ trợ trực tiếp bằng chức năng **Attachment** native Trello khi có chứng từ. Trong Description, ghi tên file và ý nghĩa để người review biết cần mở gì. Không để thông tin thiết yếu chỉ nằm trong tên file.
 
-Chỉ dùng hai label được thống nhất:
+Các label phối hợp được mô tả cho workflow:
 
 - **Cần bổ sung:** reviewer yêu cầu requester sửa hoặc cung cấp thông tin/chứng từ. Kèm comment ghi chính xác phần còn thiếu, assign và @mention người cần xử lý.
 - **Urgent:** chỉ khi thực sự có hạn xử lý gấp. Điền ngày/giờ hạn trong trường **Dates** native Trello cùng label `Urgent`. Label không thay thế hạn thực tế, không thay đổi thứ tự duyệt và không làm ticket tự vào `Paid`.
 
-Label chỉ hỗ trợ phối hợp; service không dùng label để tính tiền hoặc xác định trạng thái thanh toán.
+Các label phối hợp không xác định trạng thái thanh toán hoặc thay field Amazing Fields. **Bản cập nhật local** đọc thêm native label đúng tên `NO_INVOICE` để đếm phiếu/tổng tiền không hóa đơn **trong range Paid được cộng**, vẫn giữ các khoản này trong tổng chi. Kế toán gắn/bỏ label; service không tự đánh giá attachments hoặc sửa label. Không có dấu này không chứng minh có hóa đơn; board không có definition vẫn trả subset 0. Tên phân biệt hoa/thường, không thêm dấu cách. Chức năng này chưa xác nhận deploy.
 
 **[Ảnh 6 — Attachment native và mô tả file trong Description; che tên/chi tiết chứng từ]**  
 ![card-example](assets/user-guide/card-example.png)
@@ -188,6 +190,8 @@ Tháng tính báo cáo dựa trên Ngày thanh toán thực tế theo giờ Vi�
 ![card-tong-chi-thang.png](./assets/user-guide/card-tong-chi-thang.png)
 
 ## 6. Nếu card tổng không cập nhật hoặc có lỗi
+
+**Bản cập nhật local, chưa xác nhận deploy:** range lịch sử không có `cmt_id` ghi description rồi có thể bị cron/trigger mặc định thay bằng tháng hiện tại. Comment báo cáo cần ID của comment trên card tổng do tài khoản token service tạo; lỗi không fallback/tạo mới. Comment không tự refresh theo cron. Người vận hành kiểm quyền trước dùng, Kế toán kiểm cả `Đợt tính` và thời điểm `Cập nhật`; không coi báo cáo tính lại là khóa sổ.
 
 - Không bấm nút lặp lại. Đợi cold start và tối đa 3 phút.
 - Kiểm tra `Tháng báo cáo` và `Cập nhật` trên card tổng để biết dữ liệu đang hiển thị thuộc tháng/lượt nào.

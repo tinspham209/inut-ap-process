@@ -1,30 +1,38 @@
 # Quy trình theo dõi tiền đã chi trên Trello
 
-**Tài liệu nghiệp vụ AP Process hiện hành dành cho Kế toán và Giám đốc.** Chủ board báo service đã được deploy và nút thủ công, trigger khi vào Paid, cùng cron 19:00 giờ Việt Nam đang hoạt động trên production. Bằng chứng nghiệm thu đầy đủ vẫn được theo dõi riêng trong plan.
+**Tài liệu nghiệp vụ bản cập nhật (03/11/2026) dành cho Kế toán/Giám đốc.** Phần range/comment/số phiếu/NO_INVOICE đã implement local nhưng **chưa deploy hoặc nghiệm thu đầy đủ**. Bản production đang chạy có thể vẫn chỉ tính tháng hiện tại và ghi description với format cũ. Chủ board báo các trigger production hoạt động; bằng chứng và gate còn mở theo dõi trong [plan](./plan.md).
 
 Hướng dẫn thao tác từng bước trên board nằm ở [ap-process-board-user-guide.md](./ap-process-board-user-guide.md).
 
 ## Kế toán sẽ xem được gì?
 
-Trên thẻ **Tổng chi trong tháng**, Kế toán xem theo thứ tự:
+Sau khi bản cập nhật được triển khai và nghiệm thu, description hoặc comment được chỉ định trên thẻ **Tổng chi trong tháng** có cùng thứ tự:
 
 - **Tháng báo cáo**
+- **Đợt tính** — ngày đầu tháng bắt đầu đến ngày cuối tháng kết thúc.
 - **Cập nhật** — thời điểm chạy thành công gần nhất, theo giờ Việt Nam.
-- **Tổng chi trong tháng:** tổng tiền đã thanh toán trong tháng đang xem.
+- **Tổng số card trong đợt tính:** số phiếu Paid hợp lệ thực sự được cộng trong đợt, không phải toàn bộ phiếu đã quét.
+- **Tổng chi trong tháng:** tổng tiền đã thanh toán trong đợt đang xem, có thể gồm nhiều tháng.
 - **Chi tiền mặt trong tháng:** phần đã trả bằng tiền mặt.
 - **Chi chuyển khoản trong tháng:** phần đã trả bằng chuyển khoản.
+- **Tổng card không có hóa đơn:** số phiếu trong đợt có label native đúng tên `NO_INVOICE`.
+- **Tổng chi không có hóa đơn:** tổng tiền chính các phiếu được đánh dấu đó.
 - **Chi theo hạng mục trong tháng:** tổng tiền của từng loại chi phí phát sinh; chỉ hiện hạng mục có chi, theo thứ tự cấu hình trên board.
 
-**Tổng chi trong tháng = Chi tiền mặt trong tháng + Chi chuyển khoản trong tháng = tổng các hạng mục.** Đây là **tiền đã chi**, không phải số tiền mặt còn trong quỹ hay số dư tài khoản ngân hàng. VND trên thẻ được phân tách hàng nghìn bằng dấu phẩy; response API giữ số nguyên VND.
+**Tổng chi = tiền mặt + chuyển khoản = tổng các hạng mục.** Phần không hóa đơn **đã nằm trong các tổng**, không cộng thêm hoặc loại khỏi tổng. Các nhãn “trong tháng” giữ nguyên nhưng mọi chỉ số áp dụng cho toàn **Đợt tính**. Đây là tiền đã chi, không phải số dư. VND trên thẻ dùng dấu phẩy hàng nghìn; JSON giữ số nguyên. Count không thêm chữ `card`.
 
 Ví dụ minh họa, không phải số liệu thật:
 
 ```text
-Tháng báo cáo: 09/2026
-Cập nhật: 28/09/2026 19:00
+Tháng báo cáo: 10-2026
+Đợt tính: 01-10-2026 đến 31-10-2026
+Cập nhật: 03-11-2026 11:00
+Tổng số card trong đợt tính: 2
 Tổng chi trong tháng: 5,000,000 VND
 Chi tiền mặt trong tháng: 2,000,000 VND
 Chi chuyển khoản trong tháng: 3,000,000 VND
+Tổng card không có hóa đơn: 1
+Tổng chi không có hóa đơn: 2,000,000 VND
 Chi theo hạng mục trong tháng:
 - Hạng mục A: 2,000,000 VND
 - Hạng mục B: 3,000,000 VND
@@ -37,7 +45,7 @@ Chi theo hạng mục trong tháng:
 | Người đề nghị chi | Tạo phiếu tại **Draft**, gắn **chính mình làm người phụ trách (assignee)**, nhập tiêu đề, số tiền VND, loại chi phí, hình thức thanh toán trong Amazing Fields; ghi lý do và đính kèm chứng từ. **Để trống Ngày thanh toán.** Khi chuyển sang **Requesting**, thêm Giám đốc làm người phụ trách và **bình luận @nhắc tên Giám đốc** để báo cần duyệt. |
 | Giám đốc | Xem xét phiếu ở Requesting. Khi duyệt và chuyển sang **Approved**, thêm Kế toán làm người phụ trách và **bình luận @nhắc tên Kế toán** để báo cần kiểm tra/thanh toán. |
 | Kế toán | Kiểm tra thông tin và chứng từ ở Approved, xác nhận số tiền/hình thức thực tế và duyệt lần hai. Sau khi trả tiền, **chính Kế toán nhập Ngày thanh toán (cả ngày và giờ thực tế)** trong Amazing Fields; kiểm tra đã lưu đúng rồi **mới chuyển sang Paid**. **Bình luận xác nhận đã thanh toán, ngày/giờ và hình thức** khi chuyển cột. |
-| Hệ thống | Đọc các phiếu Paid, cộng tiền theo tháng, hình thức thanh toán và loại chi phí; cập nhật các tổng và breakdown hạng mục trên thẻ Tổng chi trong tháng. Hệ thống không tự duyệt, chuyển phiếu hay sửa phiếu chi. |
+| Hệ thống sau bản cập nhật | Đọc/kiểm mọi Paid, lọc range tháng, đếm phiếu và subset NO_INVOICE, cộng tiền/phương thức/hạng mục; chỉ cập nhật description hoặc comment báo cáo đã chỉ định trên card tổng. Không tự duyệt/chuyển/sửa phiếu chi hoặc nhãn. |
 | Người phụ trách vận hành | Nhận cảnh báo Telegram có **link phiếu và tên ô thiếu/sai** nếu phiếu Paid bị lỗi; mở phiếu, báo người phụ trách/Kế toán sửa rồi cập nhật lại. |
 
 **Draft → Requesting → Approved → Paid** là đường đi của phiếu. **Mỗi lần chuyển cột phải để lại một bình luận nêu việc vừa làm và lý do/trạng thái**; nếu có người xử lý tiếp thì nhắc tên và gắn họ làm người phụ trách. Trello lưu ai bình luận và lúc nào; khi chuyển ngược để sửa cũng phải bình luận. Chỉ phiếu thực sự trả tiền mới vào Paid; phiếu Approved **chưa** được tính. Phiếu chưa chi mà không tiếp tục thì **chuyển từ Draft/Requesting/Approved sang Discard**, bình luận lý do hủy và nhắc người liên quan. **Nếu muốn lưu trữ phiếu chưa chi, phải chuyển sang Discard và bình luận trước khi bấm Lưu trữ.** Muốn dùng lại thì khôi phục về Draft/Requesting và duyệt lại. **Phiếu đã Paid phải giữ ở Paid: không chuyển Discard, không lưu trữ và không xóa**, vì làm vậy sẽ mất khoản chi khỏi các lần tính lại.
@@ -50,9 +58,17 @@ Mỗi phiếu Paid là **một lần thanh toán** bằng **một** hình thức
 
 Nếu một khoản chi trả nhiều đợt, **mỗi đợt là một phiếu riêng**. Có thể dán link các phiếu liên quan vào nhau để dễ đối chiếu; mỗi đợt đã trả vẫn được cộng theo số tiền trên phiếu của đợt đó. Mô tả và tệp đính kèm để giải thích khoản chi và lưu chứng từ, **không** thay thế số tiền/ngày/hình thức trong Amazing Fields. Người tạo phiếu có thể được tìm trong lịch sử thẻ; avatar trên thẻ có thể là người được giao việc, không nhất thiết là người tạo.
 
+### Đánh dấu không có hóa đơn
+
+Kế toán gắn label **native Trello đúng tên `NO_INVOICE`** cho phiếu không có hóa đơn, và bỏ label khi thông tin hóa đơn đã được cập nhật theo quy ước của nhóm. Service chỉ đọc dấu này trên phiếu Paid trong đợt tính; không tự mở/đánh giá attachment để xác nhận hóa đơn. Label khác màu nhưng cùng tên vẫn đánh dấu; tên sai hoa/thường hoặc có dấu cách thêm không được tính.
+
+**Không có label không chứng minh đã có hóa đơn.** Nếu board chưa có definition NO_INVOICE, hai chỉ số này vẫn là 0, không báo lỗi; Kế toán phải kiểm quy ước gắn label trước khi dùng số 0 làm kết luận. Dữ liệu labels đọc thiếu/hỏng từ Trello thì service báo lỗi, không đoán 0. Bản cập nhật không đổi workflow Thủ quỹ/Kế toán hoặc quyền Trello Free.
+
 ## Hệ thống tính và cập nhật khi nào?
 
-Mỗi lần cập nhật, hệ thống đọc lại **tất cả phiếu ở Paid**; phiếu ở Draft, Requesting, Approved hoặc Discard không được tính. Phiếu thuộc tháng nào được quyết định bằng **Ngày thanh toán thực tế theo giờ Việt Nam**, không dựa vào ngày tạo phiếu hoặc ngày chuyển cột. Chẳng hạn trả lúc 23:59 ngày 30/09 thì tính tháng 9; trả lúc 00:00 ngày 01/10 thì tính tháng 10. Phiếu đã thanh toán vào tháng trước **không** cộng vào các tổng hoặc breakdown của tháng hiện tại.
+Mỗi lượt vẫn kiểm tất cả Paid, kể cả ngoài đợt; phiếu Draft/Requesting/Approved/Discard không cộng. Lọc theo **Ngày thanh toán thực tế giờ Việt Nam**, không title/ngày tạo/move. Start là 00:00 ngày 1 tháng đầu; end bao gồm cả 23:59:59.999 ngày cuối tháng cuối. Không có range thì tháng hiện tại; range explicit phải có cả `start` và `end` dạng **MM-YYYY**, cho hai tháng bằng nhau, không end trước start hoặc tháng tương lai. Tháng hiện tại mới tính tới thời điểm `Cập nhật`, không phải số đủ cả tháng.
+
+Ví dụ yêu cầu tháng 10: `POST /v1/reconcile?start=10-2026&end=10-2026`. Nhiều tháng: `start=10-2026&end=11-2026`, dòng tháng là `10-2026 đến 11-2026`; `Đợt tính` ghi `01-10-2026 đến 30-11-2026`. Chạy ngày 03/11 chỉ có số đến giờ chạy đó. Endpoint/param đã test local/board test; **chưa xác nhận production đã deploy**.
 
 Hệ thống tính lại từ các phiếu Paid mỗi lần chạy, **không cộng chồng lên kết quả cũ**. Bấm cập nhật hai lần không làm chi phí tăng gấp đôi. Nếu Kế toán sửa một phiếu Paid hoặc loại chi phí của phiếu, lần cập nhật sau sẽ phản ánh số tổng và breakdown mới. **Giữ mọi phiếu đã chi ở Paid lâu dài** để có đủ dữ liệu đối chiếu và tính lịch sử; nếu vô tình lưu trữ phiếu vẫn nằm trong Paid thì hệ thống báo lỗi, không lặng lẽ tính thiếu.
 
@@ -64,7 +80,11 @@ Khi có lỗi, **không ghi tổng hoặc breakdown mới**; card có thể còn
 
 ## Mỗi tháng có cần tạo một thẻ kết quả mới không?
 
-**Không.** Chỉ dùng **một thẻ Tổng chi trong tháng** để xem tháng hiện tại; khi sang tháng mới, hệ thống cập nhật tháng, các tổng và breakdown trên **chính thẻ đó**. Các phiếu Paid là nơi giữ thông tin chi của từng tháng, không phải thẻ tổng. Nếu cần xem lại tháng cũ, phải đọc và cộng lại các phiếu Paid có Ngày thanh toán trong tháng đó. Nếu sửa một phiếu cũ, số được tính lại cho tháng cũ cũng thay đổi; chức năng này **không lập bản chốt sổ tháng cố định**.
+**Không.** Vẫn một thẻ tổng. Mặc định tháng hiện tại; bản cập nhật cho xem tháng cũ/range bằng cách cộng lại Paid trong đợt. Dữ liệu gốc là phiếu và label hiện tại, không phải card tổng. Sửa phiếu/label cũ làm số tính lại thay đổi; không lập bản chốt sổ cố định.
+
+**Ghi vào comment:** truyền `cmt_id` object ID của một comment sẵn có trên **chính card tổng**, do tài khoản Trello của token service tạo. Implementation hiện từ chối comment của tác giả khác. Chỉ thay block báo cáo, giữ ghi chú ngoài block. Comment sai/đã xóa/không có quyền gây lỗi, không tự tạo comment mới hoặc chuyển sang ghi description. Người vận hành lấy ID và kiểm quyền, không dùng card ID/URL thay comment ID.
+
+**Lưu ý:** range không có `cmt_id` thay description; cron/trigger mặc định tiếp theo sẽ thay lại bằng tháng hiện tại. Khuyến nghị comment cho lịch sử. Comment không tự cập nhật cùng cron; muốn tính lại phải gọi đúng ID. Luôn xem `Tháng báo cáo`, `Đợt tính`, `Cập nhật` trước dùng số. Cập nhật comment không làm báo cáo thành bản khóa sổ.
 
 **Biểu đồ theo Loại chi phí là giai đoạn sau:** một trang báo cáo riêng có thể đọc các phiếu Paid, nhóm theo **tháng thanh toán** và **Loại chi phí** để so sánh các tháng. Trang đó sẽ đọc dữ liệu của từng phiếu, **không** đọc lịch sử từ thẻ Tổng chi trong tháng vì thẻ này chỉ hiện tháng hiện tại. Chức năng biểu đồ chưa nằm trong phần triển khai này.
 

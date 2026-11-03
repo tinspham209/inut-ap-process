@@ -14,8 +14,13 @@ const config = {
 
 const successBody: ReconciliationSuccessBody = {
   status: "success",
-  month: "09/2026",
+  month: "09-2026",
+  start: "09-2026",
+  end: "09-2026",
   asOf: "2026-09-29T12:00:00.000Z",
+  totalCardCount: 2,
+  noInvoiceCardCount: 0,
+  noInvoiceSpentVnd: 0,
   totalSpentVnd: 5_000_000,
   cashSpentVnd: 2_000_000,
   bankTransferSpentVnd: 3_000_000,
@@ -24,6 +29,7 @@ const successBody: ReconciliationSuccessBody = {
     { expenseType: "Synthetic category B", spentVnd: 3_000_000 },
   ],
   updatedCardUrl: "https://trello.com/c/AbCd1234",
+  updatedTarget: "description",
 };
 
 const successExecution: ReconciliationExecution = {
@@ -45,6 +51,7 @@ function createTestApp(
     config,
     executeReconciliation: execute,
     now,
+    reportingNow: () => new Date(successBody.asOf),
     logger: quietLogger,
     ...overrides,
   });
@@ -59,6 +66,66 @@ function captureLogs() {
 }
 
 describe("reconciliation HTTP API", () => {
+  it.each([
+    "?start=09-2026",
+    "?end=09-2026",
+    "?start=&end=09-2026",
+    "?start=9-2026&end=09-2026",
+    "?start=01-0000&end=01-0000",
+    "?start=09-2026&end=08-2026",
+    "?start=10-2026&end=10-2026",
+    "?start=09-2026&start=09-2026&end=09-2026",
+    "?cmt_id=",
+    "?cmt_id=not-a-comment-id",
+    "?source=cron",
+  ])("rejects invalid query %s before invoking reconciliation", async (query) => {
+    const execute = vi.fn(async () => successExecution);
+    const app = createTestApp(execute);
+    const response = await app.request(`/v1/reconcile${query}`, {
+      method: "POST",
+      headers: authorization(config.reconcileButtonSecret),
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: "INVALID_REQUEST", reason: "INVALID_QUERY" });
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it("passes one real asOf, the selected month range and comment target to execution", async () => {
+    const commentId = "0123456789abcdef01234567";
+    const execute = vi.fn(async (_id: string, request: import("../src/app.js").ReconciliationRequest) => ({
+      ok: true as const,
+      body: {
+        ...successBody,
+        start: request.range.start,
+        end: request.range.end,
+        month: request.range.month,
+        asOf: request.asOf.toISOString(),
+        updatedTarget: "comment" as const,
+        updatedCommentId: request.commentId,
+      },
+    }));
+    const app = createApp({
+      config,
+      executeReconciliation: execute,
+      reportingNow: () => new Date(successBody.asOf),
+      logger: createServerLogger(() => {}),
+    });
+    const response = await app.request(`/v1/reconcile?start=08-2026&end=09-2026&cmt_id=${commentId}`, {
+      method: "POST",
+      headers: authorization(config.reconcileCronSecret),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      start: "08-2026", end: "09-2026", month: "08-2026 đến 09-2026",
+      updatedTarget: "comment", updatedCommentId: commentId,
+    });
+    expect(execute.mock.calls[0]?.[1]).toMatchObject({
+      asOf: new Date(successBody.asOf),
+      range: { start: "08-2026", end: "09-2026" },
+      commentId,
+    });
+  });
+
   it("serves health without invoking reconciliation", async () => {
     const execute = vi.fn(async () => successExecution);
     const app = createTestApp(execute);
@@ -155,12 +222,10 @@ describe("reconciliation HTTP API", () => {
       },
     );
 
-    expect(response.status).toBe(429);
-    expect(response.headers.get("Retry-After")).toBeTruthy();
+    expect(response.status).toBe(400);
     expect(execute).toHaveBeenCalledTimes(1);
     const output = lines.map(({ line }) => line).join("\n");
-    expect(output).toContain('"code":"BUTTON_COOLDOWN"');
-    expect(output).toContain('"reason":"BUTTON_COOLDOWN_ACTIVE"');
+    expect(output).toContain('"code":"INVALID_REQUEST"');
     expect(output).not.toContain("source=cron");
   });
 
@@ -420,6 +485,7 @@ describe("reconciliation HTTP API", () => {
     const emptyReport: ReconciliationSuccessBody = {
       ...successBody,
       totalSpentVnd: 0,
+      totalCardCount: 0,
       cashSpentVnd: 0,
       bankTransferSpentVnd: 0,
       spentByExpenseType: [],

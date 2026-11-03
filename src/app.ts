@@ -13,18 +13,27 @@ import type {
   ResultCardReport,
 } from "./result-card.js";
 import { TrelloApiError } from "./trello/client.js";
+import { createReportRange, type ReportRange } from "./domain/report-range.js";
+
+export interface ReconciliationRequest {
+  asOf: Date;
+  range: ReportRange;
+  commentId?: string;
+}
 
 export interface ReconciliationSuccessBody extends ResultCardReport {
   status: "success";
   spentByExpenseType: CategorySpend[];
   updatedCardUrl: string;
+  updatedTarget: "description" | "comment";
+  updatedCommentId?: string;
 }
 
 export type ReconciliationExecution =
   | { ok: true; body: ReconciliationSuccessBody }
   | {
       ok: false;
-      status: 422 | 502 | 503;
+      status: 400 | 403 | 404 | 422 | 502 | 503;
       body: Record<string, unknown>;
       logContext?: { upstreamStatus?: number };
     };
@@ -36,9 +45,10 @@ export interface ReconciliationAppOptions {
     | "reconcileButtonSecret"
     | "reconcilePaidTriggerSecret"
   >;
-  executeReconciliation: (requestId: string) => Promise<ReconciliationExecution>;
+  executeReconciliation: (requestId: string, request: ReconciliationRequest) => Promise<ReconciliationExecution>;
   checkConfiguration?: () => Promise<ConfigCheckResult>;
   now?: () => number;
+  reportingNow?: () => Date;
   logger?: ServerLogger;
 }
 
@@ -98,15 +108,28 @@ function isTrelloCardUrl(value: string): boolean {
 
 function isValidSuccessBody(
   body: ReconciliationSuccessBody,
+  request: ReconciliationRequest,
 ): boolean {
   const amounts = [
     body.totalSpentVnd,
     body.cashSpentVnd,
     body.bankTransferSpentVnd,
+    body.noInvoiceSpentVnd,
+    body.totalCardCount,
+    body.noInvoiceCardCount,
   ];
   if (
     body.status !== "success" ||
-    !/^(0[1-9]|1[0-2])\/\d{4}$/.test(body.month) ||
+    body.month !== request.range.month ||
+    body.start !== request.range.start ||
+    body.end !== request.range.end ||
+    body.asOf !== request.asOf.toISOString() ||
+    body.updatedTarget !== (request.commentId ? "comment" : "description") ||
+    (request.commentId ? body.updatedCommentId !== request.commentId : body.updatedCommentId !== undefined) ||
+    body.noInvoiceCardCount > body.totalCardCount ||
+    body.noInvoiceSpentVnd > body.totalSpentVnd ||
+    (body.totalCardCount === 0) !== (body.totalSpentVnd === 0) ||
+    (body.noInvoiceCardCount === 0) !== (body.noInvoiceSpentVnd === 0) ||
     !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(
       body.asOf,
     ) ||
@@ -405,6 +428,33 @@ export function createApp(options?: ReconciliationAppOptions): Hono<AppEnvironme
           400,
         );
       }
+      const asOf = (options.reportingNow ?? (() => new Date()))();
+      const query = new URL(context.req.url).searchParams;
+      const keys = [...query.keys()];
+      const allowedKeys = new Set(["start", "end", "cmt_id"]);
+      const commentId = query.get("cmt_id") ?? undefined;
+      const range = createReportRange(
+        asOf,
+        query.get("start") ?? undefined,
+        query.get("end") ?? undefined,
+      );
+      if (
+        keys.some((key) => !allowedKeys.has(key) || query.getAll(key).length !== 1) ||
+        (commentId !== undefined && !/^[0-9a-f]{24}$/i.test(commentId)) ||
+        !range
+      ) {
+        logger.warn("reconciliation.request_rejected", {
+          requestId: context.get("requestId"),
+          code: "INVALID_REQUEST",
+          reason: "INVALID_QUERY",
+        });
+        return context.json({ status: "error", code: "INVALID_REQUEST", reason: "INVALID_QUERY" }, 400);
+      }
+      const request: ReconciliationRequest = {
+        asOf,
+        range,
+        ...(commentId === undefined ? {} : { commentId }),
+      };
       if (running) {
         const requestId = context.get("requestId");
         logger.warn("reconciliation.request_rejected", {
@@ -458,7 +508,7 @@ export function createApp(options?: ReconciliationAppOptions): Hono<AppEnvironme
         caller,
       });
       try {
-        const execution = await options.executeReconciliation(requestId);
+        const execution = await options.executeReconciliation(requestId, request);
         const failureBody = execution.ok ? undefined : execution.body;
         const issueCount =
           failureBody && Array.isArray(failureBody.issues)
@@ -494,7 +544,7 @@ export function createApp(options?: ReconciliationAppOptions): Hono<AppEnvironme
           });
           return context.json(execution.body, execution.status);
         }
-        if (!isValidSuccessBody(execution.body)) {
+        if (!isValidSuccessBody(execution.body, request)) {
           logger.error("reconciliation.completed", {
             requestId,
             caller,

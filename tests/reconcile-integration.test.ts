@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createApp } from "../src/app.js";
+import { createApp, type ReconciliationRequest } from "../src/app.js";
 import { createServerLogger } from "../src/logger.js";
 import { executeReconciliation } from "../src/reconcile.js";
 import {
@@ -27,6 +27,7 @@ const paidListId = "synthetic-paid-list-id";
 const resultListId = "synthetic-result-list-id";
 const resultCardIdInput = "Resu1234";
 const canonicalResultCardId = "canonical-result-card-id";
+const syntheticCommentId = "0123456789abcdef01234567";
 
 type FetchImplementation = (input: URL, init: RequestInit) => Promise<Response>;
 
@@ -40,6 +41,7 @@ interface CardSpec {
   name?: string;
   closed?: boolean;
   idList?: string;
+  labels?: Array<{ id: string; name: string }>;
 }
 
 interface ScenarioOptions {
@@ -56,6 +58,15 @@ interface ScenarioOptions {
   resultDescription?: string;
   rateLimiter?: RequestRateLimiter;
   maxAttempts?: number;
+  commentAuthorId?: string;
+  commentCardId?: string;
+  commentType?: string;
+  commentMissing?: boolean;
+  commentPutMode?: "success" | "commit_then_timeout" | "fail_before_commit" | "forbidden";
+  mutateLabelsOnSecondRead?: boolean;
+  mutateCommentOnSecondRead?: boolean;
+  omitPaidLabels?: boolean;
+  omitResultDescription?: boolean;
 }
 
 function sourceCard(spec: CardSpec, index: number): TrelloCard {
@@ -66,6 +77,7 @@ function sourceCard(spec: CardSpec, index: number): TrelloCard {
     idBoard: canonicalBoardId,
     idList: spec.idList ?? paidListId,
     closed: spec.closed ?? false,
+    labels: spec.labels ?? [],
     shortLink,
     url: `https://trello.com/c/${shortLink}/synthetic-title`,
   };
@@ -130,6 +142,14 @@ function createScenario(options: ScenarioOptions = {}) {
   );
   const state = {
     resultDescription: options.resultDescription ?? "Owner note\n\nFooter",
+    resultComment: "Comment owner note",
+    commentAuthorId: options.commentAuthorId ?? "synthetic-member-id",
+    commentCardId: options.commentCardId ?? canonicalResultCardId,
+    commentType: options.commentType ?? "commentCard",
+    commentMissing: options.commentMissing ?? false,
+    commentPutMode: options.commentPutMode ?? "success",
+    boardCardReads: 0,
+    commentReads: 0,
     resultBoardId: options.resultBoardId ?? canonicalBoardId,
     resultListId: options.resultListId ?? resultListId,
     putMode: options.putMode ?? "success",
@@ -158,7 +178,7 @@ function createScenario(options: ScenarioOptions = {}) {
     closed: false,
     shortLink: resultCardIdInput,
     url: `https://trello.com/c/${resultCardIdInput}`,
-    desc: state.resultDescription,
+    ...(options.omitResultDescription ? {} : { desc: state.resultDescription }),
   });
 
   const trelloFetch: FetchImplementation = async (url, init) => {
@@ -167,6 +187,15 @@ function createScenario(options: ScenarioOptions = {}) {
 
     if (method === "PUT") {
       state.putTargets.push(url.pathname);
+      if (url.pathname === `/1/cards/${canonicalResultCardId}/actions/${syntheticCommentId}/comments`) {
+        if (state.commentPutMode === "forbidden") return new Response("", { status: 403 });
+        if (state.commentPutMode === "fail_before_commit") return new Response("", { status: 503 });
+        const body = JSON.parse(String(init.body)) as { text?: string };
+        if (typeof body.text !== "string") return new Response("", { status: 400 });
+        state.resultComment = body.text;
+        if (state.commentPutMode === "commit_then_timeout") throw new Error("synthetic connection loss");
+        return Response.json(commentRecord());
+      }
       if (url.pathname !== `/1/cards/${canonicalResultCardId}`) {
         return Response.json({ error: "unexpected write target" }, { status: 400 });
       }
@@ -184,6 +213,17 @@ function createScenario(options: ScenarioOptions = {}) {
       return Response.json(resultCardRecord());
     }
 
+    if (url.pathname === "/1/members/me") {
+      return Response.json({ id: "synthetic-member-id" });
+    }
+    if (url.pathname === `/1/actions/${syntheticCommentId}`) {
+      if (state.commentMissing) return new Response("", { status: 404 });
+      state.commentReads += 1;
+      if (options.mutateCommentOnSecondRead && state.commentReads === 2) {
+        state.resultComment = "Changed by another user";
+      }
+      return Response.json(commentRecord());
+    }
     if (url.pathname === `/1/boards/${boardIdInput}`) {
       return Response.json({
         id: canonicalBoardId,
@@ -206,7 +246,17 @@ function createScenario(options: ScenarioOptions = {}) {
       return Response.json(boardPluginData);
     }
     if (url.pathname === `/1/boards/${canonicalBoardId}/cards/all`) {
-      const boardCards = [...cards, resultCardRecord()];
+      state.boardCardReads += 1;
+      const boardCards = [...cards.map((card, index) => {
+        if (options.omitPaidLabels && card.idList === paidListId) {
+          const { labels: _labels, ...withoutLabels } = card;
+          return withoutLabels;
+        }
+        if (options.mutateLabelsOnSecondRead && state.boardCardReads > 1 && index === 0) {
+          return { ...card, labels: [{ id: "new-label", name: "NO_INVOICE" }] };
+        }
+        return card;
+      }), resultCardRecord()];
       return Response.json(
         url.searchParams.has("before")
           ? boardCards.slice(1000)
@@ -256,6 +306,19 @@ function createScenario(options: ScenarioOptions = {}) {
     return Response.json({ error: "not found" }, { status: 404 });
   };
 
+  function commentRecord() {
+    return {
+      id: syntheticCommentId,
+      type: state.commentType,
+      idMemberCreator: state.commentAuthorId,
+      data: {
+        card: { id: state.commentCardId },
+        board: { id: canonicalBoardId },
+        text: state.resultComment,
+      },
+    };
+  }
+
   const telegramFetch: FetchImplementation = async (_url, init) => {
     const body = JSON.parse(String(init.body)) as { text: string };
     state.telegramCalls.push(body.text);
@@ -279,11 +342,12 @@ function createScenario(options: ScenarioOptions = {}) {
     sleep: async () => {},
     random: () => 1,
   });
-  const execute = (requestId: string) =>
+  const execute = (requestId: string, request?: ReconciliationRequest) =>
     executeReconciliation({
       client,
       pluginId: syntheticPluginId,
       requestId,
+      request,
       logger,
       telegram: {
         botToken: "synthetic-telegram-token",
@@ -302,6 +366,7 @@ function createScenario(options: ScenarioOptions = {}) {
     },
     executeReconciliation: execute,
     now: () => 0,
+    reportingNow: () => new Date(testTime),
     logger,
   });
 
@@ -323,8 +388,9 @@ function createScenario(options: ScenarioOptions = {}) {
 async function postReconcile(
   app: ReturnType<typeof createApp>,
   caller: "button" | "cron" = "button",
+  query = "",
 ) {
-  return app.request("/v1/reconcile", {
+  return app.request(`/v1/reconcile${query}`, {
     method: "POST",
     headers: { Authorization: `Bearer synthetic-${caller}-secret` },
   });
@@ -341,6 +407,91 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 describe("full reconciliation integration with fake HTTP", () => {
+  it("calculates a historical range and updates only the selected comment", async () => {
+    const scenario = createScenario({
+      cards: [
+        {
+          id: "historical-paid",
+          labels: [{ id: "invoice-flag", name: "NO_INVOICE" }],
+          cardData: { ...defaultCardData(), [fieldIds.paymentDate]: "2026-08-03T03:00:00.000Z" },
+        },
+        { id: "current-paid", cardData: defaultCardData(3_000_000, "Chuyển khoản") },
+      ],
+    });
+    const originalDescription = scenario.state.resultDescription;
+    const response = await postReconcile(scenario.app, "button",
+      `?start=08-2026&end=08-2026&cmt_id=${syntheticCommentId}`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      month: "08-2026", start: "08-2026", end: "08-2026",
+      totalCardCount: 1, totalSpentVnd: 2_000_000,
+      noInvoiceCardCount: 1, noInvoiceSpentVnd: 2_000_000,
+      updatedTarget: "comment", updatedCommentId: syntheticCommentId,
+    });
+    expect(scenario.state.resultDescription).toBe(originalDescription);
+    expect(scenario.state.resultComment).toContain("Comment owner note");
+    expect(scenario.state.resultComment).toContain("Đợt tính: 01-08-2026 đến 31-08-2026");
+    expect(scenario.state.putTargets).toEqual([
+      `/1/cards/${canonicalResultCardId}/actions/${syntheticCommentId}/comments`,
+    ]);
+    expect(scenario.state.logs.join("\n")).not.toContain(syntheticCommentId);
+  });
+
+  it.each([
+    [{ commentCardId: "another-card" }, 400, "COMMENT_TARGET_MISMATCH"],
+    [{ commentType: "updateCard" }, 400, "COMMENT_TARGET_MISMATCH"],
+    [{ commentMissing: true }, 404, "COMMENT_NOT_FOUND"],
+    [{ commentAuthorId: "another-member" }, 403, "COMMENT_NOT_EDITABLE"],
+    [{ commentPutMode: "forbidden" as const }, 403, "COMMENT_NOT_EDITABLE"],
+  ])("rejects unsafe comment targets without falling back (%s)", async (options, status, code) => {
+    const scenario = createScenario(options);
+    const response = await postReconcile(scenario.app, "button", `?cmt_id=${syntheticCommentId}`);
+    expect(response.status).toBe(status);
+    expect(await response.json()).toMatchObject({ code });
+    expect(scenario.state.resultDescription).toBe("Owner note\n\nFooter");
+    expect(scenario.state.resultComment).toBe("Comment owner note");
+    expect(scenario.state.putTargets).not.toContain(`/1/cards/${canonicalResultCardId}`);
+    expect(scenario.state.telegramCalls).toHaveLength(0);
+  });
+
+  it("rechecks label changes and fails closed if labels are absent", async () => {
+    const changed = createScenario({ mutateLabelsOnSecondRead: true });
+    expect((await postReconcile(changed.app)).status).toBe(409);
+    expect(changed.state.putTargets).toHaveLength(0);
+    const missing = createScenario({ omitPaidLabels: true });
+    expect((await postReconcile(missing.app)).status).toBe(503);
+    expect(missing.state.putTargets).toHaveLength(0);
+    expect(missing.state.telegramCalls).toHaveLength(0);
+  });
+
+  it("does not overwrite a result description Trello did not return", async () => {
+    const scenario = createScenario({ omitResultDescription: true });
+    expect((await postReconcile(scenario.app)).status).toBe(503);
+    expect(scenario.state.putTargets).toHaveLength(0);
+  });
+
+  it("verifies an ambiguous comment write by re-reading rather than retrying", async () => {
+    const scenario = createScenario({ commentPutMode: "commit_then_timeout" });
+    const response = await postReconcile(scenario.app, "button", `?cmt_id=${syntheticCommentId}`);
+    expect(response.status).toBe(200);
+    expect(scenario.state.putTargets).toHaveLength(1);
+    expect(scenario.state.resultComment).toContain("Tổng số card trong đợt tính: 1");
+    expect(scenario.state.resultDescription).toBe("Owner note\n\nFooter");
+  });
+
+  it("does not overwrite a changed comment or retry an uncommitted write", async () => {
+    const changed = createScenario({ mutateCommentOnSecondRead: true });
+    const conflict = await postReconcile(changed.app, "button", `?cmt_id=${syntheticCommentId}`);
+    expect(conflict.status).toBe(409);
+    expect(changed.state.putTargets).toHaveLength(0);
+    const failed = createScenario({ commentPutMode: "fail_before_commit" });
+    const response = await postReconcile(failed.app, "button", `?cmt_id=${syntheticCommentId}`);
+    expect(response.status).toBe(503);
+    expect(failed.state.putTargets).toHaveLength(1);
+    expect(failed.state.resultComment).toBe("Comment owner note");
+    expect(failed.state.resultDescription).toBe("Owner note\n\nFooter");
+  });
+
   it("returns 5/2/3 million only after one result-card PUT", async () => {
     const scenario = createScenario({
       cards: [
@@ -374,7 +525,7 @@ describe("full reconciliation integration with fake HTTP", () => {
     expect(response.status).toBe(200);
     expect(body).toMatchObject({
       status: "success",
-      month: "09/2026",
+      month: "09-2026",
       asOf: "2026-09-29T12:00:00.000Z",
       totalSpentVnd: 5_000_000,
       cashSpentVnd: 2_000_000,

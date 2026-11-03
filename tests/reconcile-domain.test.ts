@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { reconcilePaidCards } from "../src/domain/reconcile.js";
 import type { PaidCardInput } from "../src/domain/paid-card.js";
 import type { ParsedPaidFields } from "../src/trello/amazing-fields.js";
+import { createReportRange } from "../src/domain/report-range.js";
 
 const paidListId = "synthetic-paid-list-id";
 const asOf = new Date("2026-09-29T12:00:00.000Z");
@@ -24,6 +25,7 @@ function paidCard(
     idList: paidListId,
     closed: false,
     url: `https://trello.com/c/${id}`,
+    labels: [],
     fields: { status: "valid", values: baseFields },
     ...overrides,
   };
@@ -52,6 +54,58 @@ function reconcile(
 }
 
 describe("Paid-card reconciliation domain", () => {
+  it("counts an inclusive historical range and the exact native label without double-counting", () => {
+    const now = new Date("2026-11-03T03:00:00.000Z");
+    const range = createReportRange(now, "10-2026", "10-2026");
+    if (!range) throw new Error("Expected valid range");
+    const make = (id: string, paidAt: string, labels: PaidCardInput["labels"] = []) =>
+      paidCard(id, {
+        labels,
+        fields: { status: "valid", values: { ...baseFields, paidAt } },
+      });
+    const first = make("start", "2026-09-30T17:00:00.000Z", [
+      { id: "1", name: "NO_INVOICE" },
+      { id: "2", name: "NO_INVOICE" },
+    ]);
+    const end = make("end", "2026-10-31T16:59:59.999Z", [{ id: "3", name: "no_invoice" }]);
+    const before = make("before", "2026-09-30T16:59:59.999Z", [{ id: "4", name: "NO_INVOICE" }]);
+    const after = make("after", "2026-10-31T17:00:00.000Z");
+    const result = success(reconcilePaidCards([first, first, end, before, after], paidListId, now, defaultExpenseTypeOrder, range));
+    expect(result).toMatchObject({
+      month: "10-2026",
+      totalCardCount: 2,
+      totalSpentVnd: 4_000_000,
+      noInvoiceCardCount: 1,
+      noInvoiceSpentVnd: 2_000_000,
+    });
+  });
+
+  it("validates every Paid card even outside the requested range", () => {
+    const now = new Date("2026-11-03T03:00:00.000Z");
+    const range = createReportRange(now, "10-2026", "10-2026");
+    if (!range) throw new Error("Expected valid range");
+    const invalid = paidCard("outside-invalid", {
+      fields: { status: "invalid", issues: [{ field: "Số tiền", reason: "missing" }] },
+    });
+    const result = reconcilePaidCards([invalid], paidListId, now, defaultExpenseTypeOrder, range);
+    expect(result).toMatchObject({ ok: false, code: "INVALID_PAID_CARD_DATA" });
+  });
+
+  it("normalizes month ranges, leap years and Vietnam's current month", () => {
+    const now = new Date("2026-10-31T17:00:00.000Z");
+    expect(createReportRange(now)).toMatchObject({
+      month: "11-2026", startDate: "01-11-2026", endDate: "30-11-2026",
+    });
+    expect(createReportRange(now, "12-2025", "01-2026")).toMatchObject({
+      month: "12-2025 đến 01-2026", endDate: "31-01-2026",
+    });
+    expect(createReportRange(now, "02-2024", "02-2024")?.endDate).toBe("29-02-2024");
+    expect(createReportRange(now, "02-2026", "02-2026")?.endDate).toBe("28-02-2026");
+    for (const [start, end] of [["01-2026", undefined], ["12-2026", "12-2026"], ["11-2026", "10-2026"], ["1-2026", "01-2026"], ["01-0000", "01-0000"]]) {
+      expect(createReportRange(now, start, end)).toBeUndefined();
+    }
+  });
+
   it("sums cash and transfer payments for the Vietnam reporting month", () => {
     const result = success(
       reconcile(
@@ -74,8 +128,13 @@ describe("Paid-card reconciliation domain", () => {
 
     expect(result).toEqual({
       ok: true,
-      month: "09/2026",
+      month: "09-2026",
+      start: "09-2026",
+      end: "09-2026",
       asOf: "2026-09-29T12:00:00.000Z",
+      totalCardCount: 2,
+      noInvoiceCardCount: 0,
+      noInvoiceSpentVnd: 0,
       totalSpentVnd: 5_000_000,
       cashSpentVnd: 2_000_000,
       bankTransferSpentVnd: 3_000_000,
@@ -146,7 +205,7 @@ describe("Paid-card reconciliation domain", () => {
       reconcile([olderCard], currentMonthStart),
     );
 
-    expect(result.month).toBe("09/2026");
+    expect(result.month).toBe("09-2026");
     expect(result.totalSpentVnd).toBe(0);
   });
 

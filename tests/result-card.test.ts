@@ -18,8 +18,13 @@ const targets = {
 };
 const pluginId = "synthetic-plugin-id";
 const report = {
-  month: "09/2026",
+  month: "09-2026",
+  start: "09-2026",
+  end: "09-2026",
   asOf: "2026-09-29T12:00:00.000Z",
+  totalCardCount: 2,
+  noInvoiceCardCount: 0,
+  noInvoiceSpentVnd: 0,
   totalSpentVnd: 5_000_000,
   cashSpentVnd: 2_000_000,
   bankTransferSpentVnd: 3_000_000,
@@ -51,6 +56,7 @@ function makeClient() {
         idBoard: targets.boardId,
         idList: targets.paidListId,
         closed: false,
+        labels: [],
         shortLink: "synthetic-paid-card",
         url: "https://trello.com/c/synthetic-paid-card",
       },
@@ -91,6 +97,9 @@ function makeClient() {
       { idPlugin: pluginId, value: state.sourceValue },
     ],
     updateResultCardDescription: update,
+    getComment: async () => { throw new Error("Unexpected comment read"); },
+    getAuthenticatedMemberId: async () => { throw new Error("Unexpected member read"); },
+    updateResultComment: async () => { throw new Error("Unexpected comment write"); },
   };
 
   return { client, state, update };
@@ -112,7 +121,7 @@ describe("result-card output and safe writer", () => {
 
     expect(description).toContain("Owner note");
     expect(description).toContain("Footer");
-    expect(description).toContain("Tháng báo cáo: 09/2026");
+    expect(description).toContain("Tháng báo cáo: 09-2026");
     expect(description).toContain("Tổng chi trong tháng: 5,000,000 VND");
     expect(description).toContain("Chi tiền mặt trong tháng: 2,000,000 VND");
     expect(
@@ -121,12 +130,13 @@ describe("result-card output and safe writer", () => {
     expect(description).toContain("Chi theo hạng mục trong tháng:");
     expect(description).toContain("- Hạng mục A: 1,000,000 VND");
     expect(description).toContain("- Hạng mục B: 4,000,000 VND");
-    expect(description).toContain("Cập nhật: 29/09/2026 19:00");
+    expect(description).toContain("Cập nhật: 29-09-2026 19:00");
     const lines = description.split("\n");
-    const monthIndex = lines.indexOf("Tháng báo cáo: 09/2026");
-    expect(lines.indexOf("Cập nhật: 29/09/2026 19:00")).toBe(monthIndex + 1);
+    const monthIndex = lines.indexOf("Tháng báo cáo: 09-2026");
+    expect(lines.indexOf("Đợt tính: 01-09-2026 đến 30-09-2026")).toBe(monthIndex + 1);
+    expect(lines.indexOf("Cập nhật: 29-09-2026 19:00")).toBe(monthIndex + 2);
     expect(lines.indexOf("Tổng chi trong tháng: 5,000,000 VND")).toBe(
-      monthIndex + 2,
+      monthIndex + 4,
     );
     expect(lines.indexOf("- Hạng mục A: 1,000,000 VND")).toBeGreaterThan(
       lines.indexOf("Chi chuyển khoản trong tháng: 3,000,000 VND"),
@@ -159,6 +169,25 @@ describe("result-card output and safe writer", () => {
     expect(description.match(/- Hạng mục B:/g)).toHaveLength(1);
   });
 
+  it("renders a range in a comment without replacing unrelated content", () => {
+    const rangeReport = {
+      ...report,
+      start: "08-2026",
+      month: "08-2026 đến 09-2026",
+      noInvoiceCardCount: 1,
+      noInvoiceSpentVnd: 2_000_000,
+    };
+    const old = "Note before\r\nTháng báo cáo: 08/2026\r\nTổng chi trong tháng: 1 VND\r\nNote after";
+    const result = renderResultDescription(old, rangeReport, "comment");
+    expect(result).toContain("Tháng báo cáo: 08-2026 đến 09-2026\r\nĐợt tính: 01-08-2026 đến 30-09-2026");
+    expect(result).toContain("Tổng số card trong đợt tính: 2");
+    expect(result).toContain("Tổng card không có hóa đơn: 1");
+    expect(result).toContain("Tổng chi không có hóa đơn: 2,000,000 VND");
+    expect(result).toContain("Note before");
+    expect(result).toContain("Note after");
+    expect(renderResultDescription(result, rangeReport, "comment")).toBe(result);
+  });
+
   it("omits zero categories and renders an empty breakdown without zero rows", () => {
     const withZero = renderResultDescription("", {
       ...report,
@@ -172,6 +201,7 @@ describe("result-card output and safe writer", () => {
     const empty = renderResultDescription("", {
       ...report,
       totalSpentVnd: 0,
+      totalCardCount: 0,
       cashSpentVnd: 0,
       bankTransferSpentVnd: 0,
       spentByExpenseType: [],
@@ -318,6 +348,7 @@ describe("result-card output and safe writer", () => {
             idBoard: targets.boardId,
             idList: targets.paidListId,
             closed: false,
+            labels: [],
             shortLink: "synthetic-new-paid-card",
             url: "https://trello.com/c/synthetic-new-paid-card",
           },

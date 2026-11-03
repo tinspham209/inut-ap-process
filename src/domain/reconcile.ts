@@ -4,6 +4,7 @@ import {
   type PaidCardIssue,
   type ArchivedPaidCard,
 } from "./paid-card.js";
+import { createReportRange, isInReportRange, type ReportRange } from "./report-range.js";
 
 export type ReconciliationFailureCode =
   | "INVALID_PAID_CARD_DATA"
@@ -15,7 +16,12 @@ export type ReconciliationResult =
   | {
       ok: true;
       month: string;
+      start: string;
+      end: string;
       asOf: string;
+      totalCardCount: number;
+      noInvoiceCardCount: number;
+      noInvoiceSpentVnd: number;
       totalSpentVnd: number;
       cashSpentVnd: number;
       bankTransferSpentVnd: number;
@@ -31,30 +37,15 @@ export type ReconciliationResult =
       archivedPaidCards: ArchivedPaidCard[];
     };
 
-const REPORTING_TIME_ZONE = "Asia/Ho_Chi_Minh";
 const MAX_SAFE_TOTAL = BigInt(Number.MAX_SAFE_INTEGER);
-
-function monthInVietnam(date: Date): string {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: REPORTING_TIME_ZONE,
-    year: "numeric",
-    month: "2-digit",
-  }).formatToParts(date);
-  const year = parts.find((part) => part.type === "year")?.value;
-  const month = parts.find((part) => part.type === "month")?.value;
-  if (!year || !month) {
-    throw new Error("Unable to determine the Vietnam reporting month");
-  }
-  return `${month}/${year}`;
-}
 
 export function reconcilePaidCards(
   cards: readonly PaidCardInput[],
   paidListId: string,
   asOf: Date,
   expenseTypeOrder: readonly string[],
+  range: ReportRange = createReportRange(asOf)!,
 ): ReconciliationResult {
-  const reportMonth = monthInVietnam(asOf);
   const orderedExpenseTypes = [
     ...new Set(expenseTypeOrder.map((expenseType) => expenseType.trim())),
   ];
@@ -85,12 +76,20 @@ export function reconcilePaidCards(
 
   let cashSpentVnd = 0n;
   let bankTransferSpentVnd = 0n;
+  let totalCardCount = 0;
+  let noInvoiceCardCount = 0;
+  let noInvoiceSpentVnd = 0n;
   const categoryTotals = new Map<string, bigint>();
   for (const card of validation.validCards) {
-    if (monthInVietnam(new Date(card.fields.paidAt)) !== reportMonth) {
+    if (!isInReportRange(new Date(card.fields.paidAt), range)) {
       continue;
     }
     const amount = BigInt(card.fields.amountVnd);
+    totalCardCount += 1;
+    if (card.labels.some((label) => label.name === "NO_INVOICE")) {
+      noInvoiceCardCount += 1;
+      noInvoiceSpentVnd += amount;
+    }
     const expenseType = card.fields.expenseType.trim();
     categoryTotals.set(
       expenseType,
@@ -112,7 +111,10 @@ export function reconcilePaidCards(
     cashSpentVnd > MAX_SAFE_TOTAL ||
     bankTransferSpentVnd > MAX_SAFE_TOTAL ||
     totalSpentVnd > MAX_SAFE_TOTAL ||
-    categoryTotalVnd > MAX_SAFE_TOTAL
+    categoryTotalVnd > MAX_SAFE_TOTAL ||
+    noInvoiceSpentVnd > MAX_SAFE_TOTAL ||
+    !Number.isSafeInteger(totalCardCount) ||
+    !Number.isSafeInteger(noInvoiceCardCount)
   ) {
     return {
       ok: false,
@@ -132,8 +134,13 @@ export function reconcilePaidCards(
 
   return {
     ok: true,
-    month: reportMonth,
+    month: range.month,
+    start: range.start,
+    end: range.end,
     asOf: asOf.toISOString(),
+    totalCardCount,
+    noInvoiceCardCount,
+    noInvoiceSpentVnd: Number(noInvoiceSpentVnd),
     totalSpentVnd: Number(totalSpentVnd),
     cashSpentVnd: Number(cashSpentVnd),
     bankTransferSpentVnd: Number(bankTransferSpentVnd),

@@ -1,7 +1,7 @@
 # Plan: Tổng hợp chi phí đã thanh toán trên Trello
 
-**Giai đoạn SDD:** [Specs](./specs.md) → [Clarify](./clarification.md) → **Plan** → Implement.  
-**Trạng thái:** Kế hoạch triển khai, **chưa phải mã nguồn**. Bản spec có các bổ sung sau lần Kế toán duyệt trước đó; cần cho Kế toán xem lại trước khi đưa vào sử dụng.
+**Giai đoạn SDD:** [Specs](./specs.md) → [Clarify](./clarification.md) → Plan → [Test-plan](./test-plan.md) → Implement local; acceptance/rollout còn mở.
+**Trạng thái (03/11/2026):** Bản **range / comment / card count / NO_INVOICE** đã implement và có evidence local/board test ở **§8**. §1–7 lưu baseline/P01–P10 và bằng chứng lịch sử; phát biểu chỉ tháng hiện tại/description/năm dòng trong phần đó **được thay bởi spec mới và §8**. Không coi P01–P09 là bằng chứng chức năng mới. Kế toán/owner và consumer còn cần đối chiếu trước rollout.
 
 ## 1. Kết quả cần bàn giao và ranh giới
 
@@ -48,7 +48,7 @@ Cron-job.org hoặc Trello Automation
 
 ## 3. File và thay đổi dự kiến
 
-Repo hiện chỉ có `docs/`, `.env.example`, `.env` (bị Git ignore) và `.gitignore`; **chưa có source/package manifest**. Đường dẫn dưới đây là file **dự kiến tạo ở bước Implement**, không phải file đã tồn tại:
+Bảng này là thiết kế scaffold **lịch sử trước P01**. Repo hiện đã có `package.json`, `src/`, `tests/` và scripts; amendment §8 sửa các file có sẵn, không tạo lại project. Các dòng bên dưới được giữ để truy vết P-task và bằng chứng ban đầu:
 
 | Nhóm | File dự kiến | Vai trò |
 | --- | --- | --- |
@@ -220,3 +220,103 @@ Các lệnh kiểm chứng dưới đây **sẽ chạy được sau khi task tư
 Chỉ sau P01–P10 và các gate đạt mới cấu hình env production/host, rồi bật cron + nút; xác nhận board/list/card production đúng, không dùng ID board test để ghi production. Quan sát thời điểm `Cập nhật`, response non-2xx và cảnh báo cron trong những lượt đầu. Dừng rollout nếu không lấy đủ Paid, schema Amazing Fields thay đổi, không phát hiện archived Paid, concurrency/description không bảo vệ được theo mức đã chấp thuận, hoặc chat Telegram không hạn chế người xem.
 
 **Rollback:** tắt cron và Trello Automation trước để ngăn yêu cầu mới; dừng service hoặc quay về bản triển khai trước nếu đã có, không xóa/sửa các phiếu Paid hay Power-Up. Nếu card kết quả đã hiển thị sai, chủ board đánh dấu số đó **không còn đáng tin**, đối chiếu với Trello và chỉ sửa/khôi phục description theo quy trình được duyệt; không khôi phục một tổng cũ rồi coi là số hiện tại. Sửa nguyên nhân, chạy lại toàn bộ Paid trên board test rồi mới bật production. Không có migration/DB để rollback; cooldown in-memory sẽ mất khi restart, cần cân nhắc trước khi bật lại nút.
+
+## 8. Amendment 03/11/2026: range, comment và hóa đơn
+
+### 8.1. Phạm vi đã chốt và luồng mới
+
+Nguồn contract là [spec §3–7](./specs.md), quyết định CL-R1–CL-R11 ở [clarification](./clarification.md). Giữ `POST /v1/reconcile`, body rỗng/`{}`, ba secret, một lock/cooldown/budget chung. Query `start`/`end` **MM-YYYY**, thiếu cả cặp thì tháng hiện tại, đủ cặp cho **`end >= start`**, không tháng tương lai; lấy trọn ngày đầu/cuối theo giờ VN, tháng hiện tại chỉ tới `asOf` thực tế. Count tên **`Tổng số card trong đợt tính`** đếm tập được cộng, không số Paid đã quét.
+
+Native `NO_INVOICE` exact-name xác định subset; board không có definition vẫn 0, thiếu/hỏng dữ liệu labels thì lỗi nguồn. Vắng `cmt_id` ghi description; có thì chỉ cập nhật comment sẵn có/có quyền trên card tổng, không POST tạo comment/fallback. Renderer chung chín dòng cố định + category block, có `Đợt tính`/hyphen dates; API thêm count/no-invoice/start/end/đích và đổi `month` theo kỳ hiển thị.
+
+```text
+POST /v1/reconcile?[start=MM-YYYY&end=MM-YYYY][&cmt_id=commentObjectId]
+  → auth header; chốt asOf thực tế và validate query/body trước Trello
+  → lock + cooldown chung; không queue
+  → verify board/Paid/card tổng; resolve đúng comment nếu được chọn
+  → đọc đủ Paid/archived, CFG/FD và native labels
+  → validate tất cả Paid, kể cả ngoài range; lỗi field → 422 + Telegram
+  → lọc [rangeStart, rangeEndExclusive), paidAt <= asOf, dedupe ID
+  → tính tiền/phương thức/hạng mục/count và subset NO_INVOICE
+  → validate invariants; render chung, giữ outside-managed content
+  → re-read nguồn (cả labels) + đúng đích/quyền/identity
+  → một PUT description HOẶC comment; xác nhận đúng đích → 200
+  → write mơ hồ: re-read đúng đích/nguồn, không retry mù
+```
+
+Không thêm DB, dependency, dashboard, endpoint alias, queue, label writer hoặc comment creator. Không hardcode production IDs, không dùng description/comment/attachment thay field nguồn. Code và evidence local/board test đã có; xem cuối §8.
+
+### 8.2. Task implement và acceptance
+
+Checkbox chỉ tick sau code **và toàn bộ** check tương ứng; các focused checks và full suite đã chạy nhưng chưa đối chiếu đủ mọi tổ hợp/gate bên dưới. U01/U02 độc lập sau specs/clarify được duyệt; U03 cần cả hai; U04 cần U03; U05 cần U01–U04; U06 cần U05. P10 cũ vẫn giữ các gate còn mở, không được U-task tự đóng.
+
+| Task | Mục tiêu, file có sẵn dự kiến sửa | Phụ thuộc thực tế | AC / cases |
+| --- | --- | --- | --- |
+| **U01** | Typed query/range/context và status request mới; `src/app.ts`, `src/configured-app.ts`, `src/reconcile.ts`, `src/domain/reconcile.ts`, `tests/app.test.ts`, `tests/reconcile-domain.test.ts`. | Specs/Clarify mới; không phụ thuộc U02. | AC-R1/R2/R7; NR01–NR05, NR20. |
+| **U02** | Native labels typed và transport đọc/sửa comment đúng đích; `src/trello/client.ts`, `tests/trello-client.test.ts`, `tests/rate-limit.test.ts`; chỉ mở rộng `scripts/verify-trello-read.ts` nếu cần proof read-only. | Specs/Clarify mới; không phụ thuộc U01. | AC-R4/R5/R8; NR08–NR15, NR21/NR22. |
+| **U03** | Domain lọc range + count/no-invoice/invariants; `src/domain/paid-card.ts`, `src/domain/reconcile.ts`, `tests/reconcile-domain.test.ts`. | U01 (range type), U02 (labels type). | AC-R2/R3/R4; NR04–NR12. |
+| **U04** | Renderer chung cả hai đích, format/migration/length guards; `src/result-card.ts`, `tests/result-card.test.ts`. | U03 (report type/metrics). | AC-R6; NR16–NR19. |
+| **U05** | Ghép typed target, fingerprint labels/đích, safe write/response/logging; `src/reconcile.ts`, `src/app.ts`, `src/configured-app.ts`, `tests/reconcile-integration.test.ts`, `tests/app.test.ts`, `tests/logger.test.ts`, fixture tổng hợp liên quan. | U01–U04; renderer/transport/domain phải có trước. | AC-R1–R8; NR01–NR22. |
+| **U06** | Final checks + sync runbook/user docs, kiểm consumer/quyền và controlled board-test acceptance; `README.md`, `docs/specs-ke-toan.md`, `docs/ap-process-board-user-guide.md`, `docs/implementation-handoff.md`, các test phát hiện lỗi tightly-coupled; không tự rollout. | U05; System chỉ sau Static/Runtime và owner cho phép. | AC-R9 + regression toàn amendment; NR20–NR24. |
+
+- [ ] **U01 — Parse query/range và truyền context có kiểu.**
+  **Nghiệm thu:** mỗi param chỉ một lần, chỉ `start/end/cmt_id`; vắng/rỗng/format/thiếu cặp/end nhỏ hơn/start-end qua năm/future đều theo spec. Giữ input MM-YYYY và equal-month hợp lệ. Chốt một `asOf` thực tế cho future-validation và domain, không lấy riêng hai clock có thể lệch ở nửa đêm/tháng mới. Default first/last month VN; end nội bộ exclusive. Pass normalized range/target tới service, không khai caller bằng query. Extend execution/result types cho 400/403/404 mới, không cast `any` hoặc bỏ status. Chặn lỗi request trước I/O/cooldown success.
+  **Lệnh:** `pnpm exec vitest run tests/app.test.ts tests/reconcile-domain.test.ts && pnpm run typecheck`.
+  **Dừng:** query lỗi vẫn đọc Trello, đồng hồ giả cuối tháng để lấy lịch sử, hoặc phá body/auth/default/lock/cooldown cũ.
+
+- [ ] **U02 — Đọc labels đầy đủ và thêm comment transport có kiểm soát.**
+  **Nghiệm thu:** mọi Paid metadata cần native labels id/name; phân biệt `[]` hợp lệ và missing/null/malformed/truncated, pagination/dedupe không mất labels. Không yêu cầu definition NO_INVOICE trên board để thành công. Thêm typed comment/action metadata (id/type/card/board/text/author) và khả năng kiểm tài khoản token/quyền, không giả định khác tác giả sửa được. GET/PUT comment theo Trello API, không POST tạo mới; verify đúng action/card, không PUT nguồn. Tất cả call/re-read/retry vẫn qua một limiter 80/10s; 429/timeouts fail closed. Write timeout không retry mù.
+  **Proof gate:** xác minh endpoint chỉnh comment, response schema, quyền token và length limit từ tài liệu Trello/GET-only board-test trước khi dựa vào chúng. Chỉ sửa một comment **test do tài khoản có quyền tạo** sau System permission; không thử sửa comment workflow hoặc production trong unit/probe. Nếu token không có quyền, expose 403/khả năng chưa hỗ trợ, không tự đổi credentials.
+  **Lệnh:** `pnpm exec vitest run tests/trello-client.test.ts tests/rate-limit.test.ts && pnpm run typecheck`.
+  **Dừng:** thiếu labels bị mặc định 0, non-comment/sai card được ghi, write ngoài limiter, raw data/token bị log.
+
+- [ ] **U03 — Tính range/count/NO_INVOICE bằng tập đủ điều kiện duy nhất.**
+  **Nghiệm thu:** validate **mọi Paid** trước lọc, archived/FD lỗi ngoài range vẫn chặn. Dedupe ID trước cả money/count/subset. Range VN bao gồm đầu và đủ ngày cuối, qua năm/tháng nhuận, asOf thực tế; tháng hiện tại chưa đủ không count phần tương lai. `totalCardCount` = số phiếu góp tiền; `NO_INVOICE` exact name ít nhất một label, nhiều label cùng tên chỉ một lần. Sum cash/bank/category đúng; no-invoice là subset, không loại tiền khỏi tổng. Zero/count/tiền/overflow bất biến theo spec, không thay label/field.
+  **Lệnh:** `pnpm exec vitest run tests/reconcile-domain.test.ts && pnpm run typecheck`.
+  **Dừng:** count số đã quét hoặc subset ngoài range, sort tháng như chuỗi, làm tròn tiền hay mất phút cuối.
+
+- [ ] **U04 — Format thống nhất và bảo toàn nội dung hai đích.**
+  **Nghiệm thu:** đúng chín dòng + heading/category theo [spec §4.3](./specs.md); một/range tháng hyphen, `Đợt tính` ngay dưới tháng, timestamp VN hyphen, count không hậu tố, VND comma-format. Giữ order/zero-omission CFG. Reuse renderer/managed labels hiện có, không tạo hai format độc lập. Chuyển năm nhãn/slash format cũ sang mới, append nếu chưa có block; giữ ngoài vùng quản lý/newline, không duplicate khi rerun. Length guards riêng đích; input/category không render an toàn không write/cắt nội dung.
+  **Lệnh:** `pnpm exec vitest run tests/result-card.test.ts && pnpm run typecheck`.
+  **Dừng:** xóa comment ghi chú, báo “một tháng” cho range nhiều tháng, count phụ trội, hoặc các bản text/API dùng số khác nhau.
+
+- [ ] **U05 — Điều phối chọn đích, conflict và schema API mới.**
+  **Nghiệm thu:** typed union description/comment, comment object ID 24 hex validated trước I/O; resolve action thuộc đúng configured result card/active/non-Paid và quyền sửa. 400 target mismatch, 404 missing/deleted, 403 not editable theo spec; không fallback/create. Fingerprint cả source labels id/name cùng CFG/FD/metadata và nội dung/identity **đích được chọn**; comment mode không phụ thuộc description không liên quan hoặc ghi nó. Re-read trước write; đổi label/comment/nguồn →409. Write mơ hồ re-read đúng đích để confirm, không PUT retry mù/200 giả.
+  **API:** `month` text mới khớp `start/end`, `asOf` ISO; count/no-invoice int-safe và subset; `updatedTarget`, `updatedCommentId` chỉ comment mode; `updatedCardUrl` giữ card tổng. Validate response mới và target/request parity, category sum/zero-order; invalid result 502 không cooldown. Ba caller vẫn cùng lock, chỉ button cooldown; request/target/labels-source failures không Telegram, field lỗi vẫn 422/one logical alert/full issues. Redact query/comment IDs/payload/secret khỏi logs.
+  **Lệnh:** `pnpm exec vitest run tests/app.test.ts tests/reconcile-integration.test.ts tests/logger.test.ts tests/rate-limit.test.ts && pnpm run typecheck && pnpm run build`.
+  **Dừng:** branch comment ghi description, label changes không vào snapshot, false success/cooldown khi write hỏng hoặc phá Telegram/metadata privacy.
+
+- [ ] **U06 — Final verification, accounting/consumer acceptance và runbook.**
+  **Static/Runtime:** `pnpm run typecheck && pnpm test && pnpm run build`; không reinstall dependency nếu không thiếu hoặc đổi manifest. Các targeted checks ở U01–U05 đạt trước full check. Reviewer đối chiếu NR01–NR24/AC-R1–R9 và chỉ task mới có bằng chứng mới, không gán số test lịch sử làm pass amendment.
+  **Docs:** README/guide/accountant/handoff ghi schema/formats mới, cách lấy cmt object ID/quyền token, NO_INVOICE là dấu tay, comment không auto-refresh, history không khóa sổ, range description sẽ bị cron thay. Header/URL automation cũ không query vẫn hợp lệ; kiểm consumer parse `month`, timestamp/slash/các dòng/count/JSON trước deploy. Theo yêu cầu cập nhật tài liệu, deck PPTX đã thêm slide amendment; DOCX nguồn lịch sử và workflow Thủ quỹ/Kế toán không bị thay đổi.
+  **System:** NR23/NR24 trên board/host test có phép sau mock pass; preflight mọi Paid, không tạo/sửa nguồn thật để ép expected. Chủ board chuẩn bị comment test có quyền, thử số write tối thiểu đúng đích; Kế toán đối chiếu count/money/subset/category independent expected. Không load thật, không gửi alert ngoài phép, không sửa production label/comment/description trong kiểm tự động. Ghi độ dài comment/quyền/deadline và chỉ metadata đã redact; acceptance thiếu thì blocked, không deploy.
+  **Rollback:** dừng request/trigger theo runbook trước thay version; không hứa old binary hiểu query/format mới. Reports đã ghi không tự đảo về số cũ hoặc giả là tháng hiện tại, owner kiểm `Tháng báo cáo`/`Đợt tính`/`Cập nhật`; không xóa comment/Paid/label để rollback.
+
+### 8.3. Risks/gates bổ sung và trace
+
+| ID | Rủi ro cần chú ý | Owner / bằng chứng đóng |
+| --- | --- | --- |
+| UG01 | JSON `month` và timestamp/text đổi slash → hyphen; parser cũ có thể hỏng. | U06 + owner kiểm consumer và cập nhật runbook trước rollout; mock pass không chứng minh consumer thật. |
+| UG02 | Comment được MCP tạo khác tài khoản API token; Trello không cho sửa hoặc limit/response chưa xác minh. | U02 transport proof, U05 errors/no fallback, U06 controlled comment-test với owner. Không tự thay token. |
+| UG03 | NO_INVOICE thiếu/đặt sai tên gây subset 0, không chứng minh mọi phiếu có hóa đơn. | U03 exact-match tests; U06 Kế toán chấp nhận quy ước label/manual maintenance; không thêm rule fail khi board không có definition. |
+| UG04 | Description lịch sử bị lượt default/cron thay; comment không auto-refresh và source cũ có thể sửa. | U06 docs/System xác nhận; không tự pin/comment-creator hoặc lưu snapshot. |
+| UG05 | Source labels/comment có thể đổi trong lúc đọc; comment PUT lost-response. | U02/U05 + NR21; re-read/fingerprint, residual race G08 vẫn không có atomicity bảo đảm. |
+| UG06 | Range dài vẫn quét/re-read mọi Paid, thêm GET comment; quá host deadline/quota. | U02/U05/U06 + NR22/NR24, giữ budget/G07, lỗi rõ nếu hết thời gian, không bỏ phiếu. |
+
+| Requirement | Task implement | Test-plan cases / gate |
+| --- | --- | --- |
+| AC-R1 request/default/auth | U01/U05 | NR01–NR03, NR20; UG01. |
+| AC-R2 range/boundary/asOf/full validation | U01/U03/U05 | NR04–NR07. |
+| AC-R3 qualified card count | U03/U05 | NR06/NR07/NR12/NR19. |
+| AC-R4 native NO_INVOICE | U02/U03/U05 | NR08–NR12/NR21; UG03. |
+| AC-R5 comment target/permission/no fallback | U02/U05 | NR13–NR15; UG02. |
+| AC-R6 format/migration/content/limits | U04/U05 | NR16–NR19; UG01/UG02. |
+| AC-R7 JSON/invariants/verified success | U01/U03/U05 | NR12/NR19/NR20/NR21; UG01. |
+| AC-R8 conflict/side effects/regression/privacy | U02/U05 | NR11/NR14/NR15/NR21/NR22; UG05/UG06. |
+| AC-R9 operator/consumer/System acceptance | U06 | NR23/NR24; UG01–UG06, P10 gates còn mở. |
+
+**Evidence implement local (03/11/2026):** đã thêm query/range, labels/subset, renderer và comment transport cùng focused mock tests; typecheck, full suite và build pass. Trên board test được chủ board cho phép, đã tạo một comment chỉ chứa dữ liệu giả bằng token, xác nhận `GET /actions/{id}` trả đúng metadata, sửa một lần bằng JSON `PUT`, rồi đọc lại đúng nội dung. Không chạy reconcile với dữ liệu thật, không sửa description/Paid/production hoặc gửi Telegram. Comment giả được giữ lại trên card test. Bằng chứng này không xác lập quyền sửa comment khác tác giả hay giới hạn comment; guard local 16.384 ký tự là giới hạn bảo thủ của ứng dụng, không phải limit Trello đã được xác nhận.
+
+**Evidence board test bổ sung (03/11/2026):** sau khi owner xác nhận `.env` trỏ dev và cho phép test, preflight đọc 7 Paid hợp lệ; đã thử report comment một tháng/range/không phát sinh/default và description một tháng/default, đối chiếu tổng với dữ liệu test đọc trực tiếp. Query sai/auth/không tìm thấy comment trả đúng lỗi; button cooldown 429 và cron bypass hoạt động trên test server cô lập. Lượt comment tháng 10 cũng trả 200 qua server localhost:3000 đang chạy. Sau test, comment giữ báo cáo tháng 10, description hiển thị tháng 11; không sửa phiếu Paid, không gửi Telegram hoặc ghi production. Full suite synthetic 154 test, typecheck và build pass. Test script ban đầu báo lỗi vì giả định note cũ trong comment còn tồn tại; đã sửa giả định và chạy lại thành công, không phải lỗi service được xác nhận. Đây chưa thay thế đối chiếu độc lập của Kế toán, host production hay giới hạn/quyền comment còn mở.
+
+U01–U06 vẫn chưa tick toàn bộ: chưa đối chiếu mọi tổ hợp NR với evidence, chưa có independent accounting/consumer acceptance, kiểm host/deadline hoặc system end-to-end. P10 và UG01–UG06 vẫn theo dõi riêng, không suy ra production-ready từ mock hay một test transport. Bản local chưa deploy; tài liệu lịch sử/DOCX/PPTX không ghi đè contract mới.

@@ -1,9 +1,10 @@
 # Inut AP Process
 
-Service for reconciling the current month's **paid expenses** from Trello's
-`Paid` list into the description of one configured result card. Trello remains
+Service for reconciling **paid expenses** from Trello's `Paid` list for the
+current month or an inclusive range of months. It updates the description or
+an existing comment on one configured result card. Trello remains
 the source of truth. The service does not create or edit expense cards, Amazing
-Fields, labels, comments, assignments, or approval state, and it does not store
+Fields, labels, workflow comments, assignments, or approval state, and it does not store
 accounting data in a database.
 
 The implementation follows [the technical specification](docs/specs.md),
@@ -12,6 +13,14 @@ The implementation follows [the technical specification](docs/specs.md),
 manual button, on-Paid trigger, and 19:00 Vietnam-time cron are active. This
 runbook does not authorize changing source Paid cards, credentials, or trigger
 configuration.
+
+The range/comment/`NO_INVOICE` update is implemented locally but **not
+deployed or fully accepted**. The production version may still have the older
+contract; check consumers and complete the system gates before rollout.
+The DOCX and `Inut AP Process.md` in `docs/` preserve historical requirements.
+The presentation PPTX retains baseline examples and includes an amendment
+summary with its deployment caveat; the current specifications and Markdown
+presentation content provide the full contract.
 
 ## Local setup
 
@@ -132,10 +141,28 @@ or the empty JSON object `{}` (Trello Automation's default); do not send fields:
 | Cron | `Bearer <RECONCILE_CRON_SECRET>` |
 
 Do not send the caller type in a query parameter or request body. Cron, button,
-and paid-trigger secrets must be distinct. A successful response is returned only after
-the result-card description is written and verified; it includes `month`,
-`asOf`, `totalSpentVnd`, `cashSpentVnd`, `bankTransferSpentVnd`, and
-`updatedCardUrl`.
+and paid-trigger secrets must be distinct. The local update accepts:
+
+| Query | Meaning |
+| --- | --- |
+| `start=MM-YYYY&end=MM-YYYY` | Optional pair, both inclusive. Equal months are allowed; neither may be in the future. If omitted, use the current Vietnam month through the actual run time. |
+| `cmt_id=<id>` | Optional 24-character hexadecimal Trello action ID for an existing comment on the configured result card. If omitted, update the description. |
+
+Unknown, duplicate, empty, malformed or unpaired parameters return `400` before
+Trello I/O. For example, `POST /v1/reconcile?start=10-2026&end=10-2026`
+updates the description with October's report. Add `cmt_id` to update only the
+selected comment. Use an existing comment authored by the service token's
+Trello account: the local implementation conservatively rejects other authors.
+Retrieve the action `id` from Trello's card actions API, not the card URL or an
+MCP ARI, using authenticated HTTPS and without putting credentials in URLs.
+The service never creates a comment or falls back to the description on error.
+
+A successful response follows a verified write and includes `month` (`MM-YYYY`
+or a range), `start`, `end`, `asOf`, `totalCardCount`, `totalSpentVnd`,
+`cashSpentVnd`, `bankTransferSpentVnd`, `noInvoiceCardCount`,
+`noInvoiceSpentVnd`, `spentByExpenseType`, `updatedTarget`, and
+`updatedCardUrl`; only comment mode includes `updatedCommentId`. The changed
+`month` and display date formats are **breaking changes** for parsers.
 
 When deploying the paid-trigger caller update, configure
 `RECONCILE_PAID_TRIGGER_SECRET` in the host and update the Trello Automation
@@ -147,8 +174,9 @@ for every card; check the result card's `Cập nhật` line.
 
 | Status | Meaning |
 | --- | --- |
-| `400` | Body is not empty/`{}`, or request is malformed |
+| `400` | Invalid body/query or comment is not on the configured card |
 | `401` | Missing or invalid authorization |
+| `403` / `404` | Comment is not editable / not found |
 | `409` | A reconciliation is already running or a checked source/target changed |
 | `422` | Invalid Paid-card data or archived Paid card |
 | `429` | Button success cooldown; includes `Retry-After` |
@@ -166,15 +194,25 @@ do not share this state.
 The service reads all cards associated with the configured Paid list, including
 closed cards. An archived Paid card blocks publication and must be restored by
 the board owner; the service never unarchives or changes it. A valid run
-updates only the configured result card's five fixed description lines and
-category block, preserving other description content. The display order is
-reporting month, last-updated timestamp, total, cash, bank transfer, then the
-category breakdown. VND display amounts use comma-separated thousands (for
+updates only the selected target's managed report, preserving other content.
+The display contains the reporting month/range, date range, update time, card
+count, total, cash, bank transfer, no-invoice count and spend, and category
+breakdown. `NO_INVOICE` must be a native card label with that exact
+case-sensitive name; flagged cards remain part of the total. Accounting owns
+the label, and an unflagged card is not proof of an invoice. VND display
+amounts use comma-separated thousands (for
 example, `1,000,000 VND`); API amounts remain integer VND.
 A field-data failure returns the complete
 `issues` list and attempts one Telegram summary; the message may be shortened,
 but the API issue list is not. A failed Telegram notification does not change
 the original `422`.
+
+All Paid cards are validated, including those outside the requested range.
+Reports are recalculated from the current source, not locked snapshots. A
+historical description is replaced by the next default run; comments are not
+automatically refreshed. Trello has no proven atomic compare-and-swap, so a
+race remains after the final re-read. The local comment guard is 16,384
+characters; Trello's actual maximum has not been independently confirmed.
 
 ## Manual Trello workflow
 
@@ -214,6 +252,10 @@ creation, labels, and the update triggers, see the
 
 Mock tests and read-only probes do not establish:
 
+- Accounting/consumer acceptance of the changed schema, label convention and
+  report format, or end-to-end reconciliation on the test host. A synthetic
+  same-author comment JSON update was verified on the test board; other-author
+  permissions and the actual Trello comment length limit remain unverified.
 - Evidence that the currently used HTTPS host runs one instance and has a
   request deadline sufficient for the actual Paid-card count.
 - Authenticated button/cron behavior, real host/cron duration at the expected

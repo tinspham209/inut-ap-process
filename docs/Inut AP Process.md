@@ -1,3 +1,8 @@
+> **Nguồn yêu cầu lịch sử:** tài liệu này lưu ý tưởng ban đầu, không mô tả
+> implementation hiện tại. Xem [specs](./specs.md) và
+> [hướng dẫn board](./ap-process-board-user-guide.md) cho quy trình, giới hạn và
+> trạng thái triển khai hiện hành.
+
 4 column: Draft \- Requesting \- Approved \- Paid in Week \- Paid 
 
 Ticket field gồm:  
@@ -40,4 +45,3 @@ Ticket chỉ khi được approve mới được đi tiền
 Khi Ticket ở cột Paid: Khóa ko ai dc sửa số tiền ngoại trừ Kế toán 
 
 Chỉ Giám Đốc/Kế toán mới có quyền approve ticket 
-

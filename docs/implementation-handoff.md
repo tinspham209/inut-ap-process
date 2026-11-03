@@ -1,6 +1,16 @@
 # Bàn giao trạng thái AP Process
 
-## Trạng thái hiện tại (03/10/2026)
+## Trạng thái bản cập nhật (03/11/2026)
+
+**Đã implement local; chưa deploy hoặc hoàn tất System acceptance.** Query `start/end` **MM-YYYY** bao gồm trọn hai tháng đầu/cuối, cho `end = start`, không tháng tương lai, default tháng hiện tại tính tới `asOf` thực tế. `cmt_id` chọn comment sẵn có trên card tổng, chỉ chấp nhận cùng tác giả với token, không tạo mới/fallback. Thêm `Đợt tính`, `Tổng số card trong đợt tính`, count/chi subset native exact-name `NO_INVOICE`; board thiếu label definition vẫn 0. Format ngày/tháng hyphen, JSON `month` đổi tương ứng.
+
+Nguồn: [specs §3–7](./specs.md) → [clarification CL-R1–CL-R11](./clarification.md) → [plan §8 U01–U06](./plan.md) → [test-plan §7 NR01–NR24](./test-plan.md). Typecheck, full test và build local đã chạy; với phép owner đã kiểm tra tính toán, ghi/đọc lại comment và description trên board test, gồm một lượt qua localhost:3000. Chưa xác minh giới hạn comment thực tế, quyền khác tác giả, đối chiếu Kế toán/consumer hoặc host production; P10/U06 và các gate tương ứng vẫn mở. Không bắt đầu lại scaffold hoặc dùng chỉ dẫn P01 trong snapshot lịch sử bên dưới.
+
+Giữ ba secret/auth/lock/cooldown/80-request budget và validate mọi Paid, kể cả ngoài range. Source snapshot phải thêm labels; target snapshot đúng description/comment. Comment được MCP tạo không mặc định tài khoản token service sửa được: U02/U06 kiểm quyền/endpoint/limit trên board test có phép, không đổi credentials. Kiểm consumer JSON/format trước rollout; range description bị default cron thay, comment không auto-refresh, label thiếu không chứng minh có hóa đơn, báo cáo không khóa sổ.
+
+Đã đối chiếu Markdown cùng nội dung DOCX/PPTX trong `docs`. `Inut AP Process.md`/`AP Process update.docx` là nguồn lịch sử; deck PPTX giữ các ví dụ baseline và có slide tóm tắt amendment/chưa xác nhận deploy, không ghi đè specs mới. Markdown thuyết trình cũng ghi rõ khả năng mới local và giới hạn deploy. Các khác biệt workflow Thủ quỹ/Kế toán không thuộc amendment này.
+
+## Snapshot baseline (03/10/2026)
 
 - **P01–P09 đã triển khai và được đánh dấu hoàn tất** trong [plan](./plan.md); P09 có breakdown theo loại chi phí trong response API và card kết quả. [Specs](./specs.md), [test-plan](./test-plan.md) và [README](../README.md) là tài liệu hiện hành.
 - Chủ board báo đã thử qua localhost và xác nhận bố cục kết quả trông đúng, gồm `Cập nhật` ngay dưới `Tháng báo cáo` và các dòng tổng theo hạng mục. Không lưu ảnh chụp, số tiền hoặc tên hạng mục thực tế trong repo.

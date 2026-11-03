@@ -1,18 +1,30 @@
+import { createReportRange } from "./domain/report-range.js";
+
 const MANAGED_LABELS = [
   "Tháng báo cáo",
+  "Đợt tính",
   "Cập nhật",
+  "Tổng số card trong đợt tính",
   "Tổng chi trong tháng",
   "Chi tiền mặt trong tháng",
   "Chi chuyển khoản trong tháng",
+  "Tổng card không có hóa đơn",
+  "Tổng chi không có hóa đơn",
 ] as const;
 const CATEGORY_SECTION_HEADING = "Chi theo hạng mục trong tháng:";
 const CATEGORY_ROW_PATTERN = /^- .+: [\d,]+ VND$/;
 
 export const TRELLO_DESCRIPTION_MAX_LENGTH = 16_384;
+export const TRELLO_COMMENT_MAX_LENGTH = 16_384;
 
 export interface ResultCardReport {
   month: string;
+  start: string;
+  end: string;
   asOf: string;
+  totalCardCount: number;
+  noInvoiceCardCount: number;
+  noInvoiceSpentVnd: number;
   totalSpentVnd: number;
   cashSpentVnd: number;
   bankTransferSpentVnd: number;
@@ -31,6 +43,13 @@ export class ResultCardDescriptionLimitError extends Error {
   constructor() {
     super("Rendered result description exceeds Trello's limit");
     this.name = "ResultCardDescriptionLimitError";
+  }
+}
+
+export class ResultCommentLimitError extends Error {
+  constructor() {
+    super("Rendered result comment exceeds the configured limit");
+    this.name = "ResultCommentLimitError";
   }
 }
 
@@ -66,7 +85,7 @@ function formatVietnamTimestamp(value: string): string {
   if (!day || !month || !year || !hour || !minute) {
     throw new Error("Unable to format result timestamp in Vietnam time");
   }
-  return `${day}/${month}/${year} ${hour}:${minute}`;
+  return `${day}-${month}-${year} ${hour}:${minute}`;
 }
 
 function renderManagedLines(report: ResultCardReportWithCategories): string[] {
@@ -79,10 +98,18 @@ function renderManagedLines(report: ResultCardReportWithCategories): string[] {
     report.totalSpentVnd,
     report.cashSpentVnd,
     report.bankTransferSpentVnd,
+    report.noInvoiceSpentVnd,
+    report.totalCardCount,
+    report.noInvoiceCardCount,
   ];
+  const range = createReportRange(new Date(report.asOf), report.start, report.end);
   if (
-    !/^\d{2}\/\d{4}$/.test(report.month) ||
+    !range || range.month !== report.month ||
     values.some((value) => !Number.isSafeInteger(value) || value < 0) ||
+    report.noInvoiceCardCount > report.totalCardCount ||
+    report.noInvoiceSpentVnd > report.totalSpentVnd ||
+    (report.totalCardCount === 0) !== (report.totalSpentVnd === 0) ||
+    (report.noInvoiceCardCount === 0) !== (report.noInvoiceSpentVnd === 0) ||
     BigInt(report.totalSpentVnd) !==
       BigInt(report.cashSpentVnd) + BigInt(report.bankTransferSpentVnd)
   ) {
@@ -119,10 +146,14 @@ function renderManagedLines(report: ResultCardReportWithCategories): string[] {
 
   return [
     `${MANAGED_LABELS[0]}: ${report.month}`,
-    `${MANAGED_LABELS[1]}: ${formatVietnamTimestamp(report.asOf)}`,
-    `${MANAGED_LABELS[2]}: ${formatVnd(report.totalSpentVnd)} VND`,
-    `${MANAGED_LABELS[3]}: ${formatVnd(report.cashSpentVnd)} VND`,
-    `${MANAGED_LABELS[4]}: ${formatVnd(report.bankTransferSpentVnd)} VND`,
+    `${MANAGED_LABELS[1]}: ${range.startDate} đến ${range.endDate}`,
+    `${MANAGED_LABELS[2]}: ${formatVietnamTimestamp(report.asOf)}`,
+    `${MANAGED_LABELS[3]}: ${report.totalCardCount}`,
+    `${MANAGED_LABELS[4]}: ${formatVnd(report.totalSpentVnd)} VND`,
+    `${MANAGED_LABELS[5]}: ${formatVnd(report.cashSpentVnd)} VND`,
+    `${MANAGED_LABELS[6]}: ${formatVnd(report.bankTransferSpentVnd)} VND`,
+    `${MANAGED_LABELS[7]}: ${report.noInvoiceCardCount}`,
+    `${MANAGED_LABELS[8]}: ${formatVnd(report.noInvoiceSpentVnd)} VND`,
     CATEGORY_SECTION_HEADING,
     ...categoryLines,
   ];
@@ -138,6 +169,7 @@ function managedLabel(line: string): string | undefined {
 export function renderResultDescription(
   existingDescription: string | null | undefined,
   report: ResultCardReportWithCategories,
+  target: "description" | "comment" = "description",
 ): string {
   const managedLines = renderManagedLines(report);
   const existing = existingDescription ?? "";
@@ -183,7 +215,8 @@ export function renderResultDescription(
     result = `${existing}${separator}${managedLines.join(newline)}`;
   }
 
-  if (result.length > TRELLO_DESCRIPTION_MAX_LENGTH) {
+  if (result.length > (target === "comment" ? TRELLO_COMMENT_MAX_LENGTH : TRELLO_DESCRIPTION_MAX_LENGTH)) {
+    if (target === "comment") throw new ResultCommentLimitError();
     throw new ResultCardDescriptionLimitError();
   }
   return result;

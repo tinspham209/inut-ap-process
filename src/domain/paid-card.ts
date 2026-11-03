@@ -19,6 +19,7 @@ export interface PaidCardInput {
   idList: string;
   closed: boolean;
   url: string;
+  labels: ReadonlyArray<{ id: string; name: string }>;
   fields: PaidCardFieldData;
 }
 
@@ -36,6 +37,7 @@ export interface ArchivedPaidCard {
 
 export interface ValidatedPaidCard {
   cardId: string;
+  labels: ReadonlyArray<{ id: string; name: string }>;
   fields: ParsedPaidFields;
 }
 
@@ -164,7 +166,7 @@ export function validatePaidCards(
       }
 
       if (cardIssues.length === 0 && !card.closed) {
-        validCards.push({ cardId: card.id, fields });
+        validCards.push({ cardId: card.id, labels: card.labels, fields });
       }
     }
     issues.push(...cardIssues);

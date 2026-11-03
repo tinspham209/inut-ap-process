@@ -25,11 +25,12 @@ const trelloClient = createTrelloClient({
 
 export const app = createApp({
   config,
-  executeReconciliation: (requestId) =>
+  executeReconciliation: (requestId, request) =>
     executeReconciliation({
       client: trelloClient,
       pluginId: config.amazingFieldsPluginId,
       requestId,
+      request,
       telegram: {
         botToken: config.telegramBotToken,
         chatId: config.telegramChatId,

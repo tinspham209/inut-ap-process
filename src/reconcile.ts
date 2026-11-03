@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { ReconciliationExecution } from "./app.js";
+import type { ReconciliationExecution, ReconciliationRequest } from "./app.js";
 import {
   AmazingFieldsConfigError,
   inspectAmazingFieldsCard,
@@ -13,6 +13,7 @@ import type {
 import {
   renderResultDescription,
   ResultCardDescriptionLimitError,
+  ResultCommentLimitError,
   ResultCardReportError,
   type ResultCardReportWithCategories,
 } from "./result-card.js";
@@ -26,10 +27,13 @@ import {
 } from "./logger.js";
 import {
   TrelloApiError,
+  TrelloCommentTargetError,
   type TrelloCard,
+  type TrelloComment,
   type TrelloPluginData,
   type VerifiedTrelloTargets,
 } from "./trello/client.js";
+import { createReportRange } from "./domain/report-range.js";
 
 export interface ResultCardServiceClient {
   verifyConfiguredTargets(): Promise<VerifiedTrelloTargets>;
@@ -38,6 +42,9 @@ export interface ResultCardServiceClient {
   getBoardCards(boardId: string): Promise<TrelloCard[]>;
   getCardPluginData(cardId: string): Promise<TrelloPluginData[]>;
   updateResultCardDescription(description: string): Promise<TrelloCard>;
+  getComment(commentId: string): Promise<TrelloComment>;
+  getAuthenticatedMemberId(): Promise<string>;
+  updateResultComment(commentId: string, text: string): Promise<TrelloComment>;
 }
 
 export interface ReconciliationSnapshot {
@@ -45,12 +52,20 @@ export interface ReconciliationSnapshot {
   resultCardDescription: string;
   resultCardUrl: string;
   sourceFingerprint: string;
+  commentId?: string;
+  commentAuthorId?: string;
 }
 
 export class ReconciliationConflictError extends Error {
   constructor() {
     super("Trello source or result card changed during reconciliation");
     this.name = "ReconciliationConflictError";
+  }
+}
+
+class CommentTargetError extends Error {
+  constructor(readonly status: 400 | 403 | 404, readonly code: string) {
+    super(code);
   }
 }
 
@@ -105,6 +120,7 @@ function resultCardUrl(card: TrelloCard): string {
 async function loadReconciliationSnapshot(
   client: ResultCardServiceClient,
   pluginId: string,
+  commentId?: string,
 ): Promise<LoadedReconciliationSnapshot> {
   const targets = await client.verifyConfiguredTargets();
   const resultCard = await client.getCard(targets.resultCardId);
@@ -115,6 +131,32 @@ async function loadReconciliationSnapshot(
     resultCard.closed
   ) {
     throw new ReconciliationConflictError();
+  }
+
+  if (commentId === undefined && resultCard.description === undefined) {
+    throw new TrelloApiError(502, "Result card description missing");
+  }
+  let description = resultCard.description ?? "";
+  let commentAuthorId: string | undefined;
+  if (commentId !== undefined) {
+    try {
+      const [comment, memberId] = await Promise.all([
+        client.getComment(commentId),
+        client.getAuthenticatedMemberId(),
+      ]);
+      if (comment.id !== commentId || comment.type !== "commentCard" ||
+          comment.cardId !== targets.resultCardId || comment.boardId !== targets.boardId) {
+        throw new CommentTargetError(400, "COMMENT_TARGET_MISMATCH");
+      }
+      if (comment.authorId !== memberId) throw new CommentTargetError(403, "COMMENT_NOT_EDITABLE");
+      description = comment.text;
+      commentAuthorId = comment.authorId;
+    } catch (error) {
+      if (error instanceof TrelloCommentTargetError) throw new CommentTargetError(400, "COMMENT_TARGET_MISMATCH");
+      if (error instanceof TrelloApiError && error.status === 404) throw new CommentTargetError(404, "COMMENT_NOT_FOUND");
+      if (error instanceof TrelloApiError && error.status === 403) throw new CommentTargetError(403, "COMMENT_NOT_EDITABLE");
+      throw error;
+    }
   }
 
   const [boardPluginData, boardCards] = await Promise.all([
@@ -130,8 +172,9 @@ async function loadReconciliationSnapshot(
     .sort((first, second) => first.id.localeCompare(second.id));
   const paidCards = await Promise.all(
     paidCardMetadata.map(async (card) => {
+      if (!card.labels) throw new TrelloApiError(502, "Paid card labels missing");
       const pluginData = await client.getCardPluginData(card.id);
-      return { card, pluginData };
+      return { card: { ...card, labels: card.labels }, pluginData };
     }),
   );
   const cardSnapshot = paidCards.map(({ card, pluginData }) => ({
@@ -139,6 +182,9 @@ async function loadReconciliationSnapshot(
         idList: card.idList,
         closed: card.closed,
         nameDigest: digest(card.name),
+        labels: [...card.labels]
+          .map(({ id, name }) => ({ id, name }))
+          .sort((a, b) => a.id.localeCompare(b.id) || a.name.localeCompare(b.name)),
         pluginDataDigest: fingerprintPluginData(pluginData, pluginId),
       }));
   const sourceFingerprint = digest(
@@ -150,24 +196,30 @@ async function loadReconciliationSnapshot(
 
   return {
     targets,
-    resultCardDescription: resultCard.description ?? "",
+    resultCardDescription: description,
     resultCardUrl: resultCardUrl(resultCard),
     sourceFingerprint,
     boardPluginData,
     paidCards,
+    ...(commentId === undefined ? {} : { commentId, commentAuthorId }),
   };
 }
 
 export async function captureReconciliationSnapshot(
   client: ResultCardServiceClient,
   pluginId: string,
+  commentId?: string,
 ): Promise<ReconciliationSnapshot> {
-  const loaded = await loadReconciliationSnapshot(client, pluginId);
+  const loaded = await loadReconciliationSnapshot(client, pluginId, commentId);
   return {
     targets: loaded.targets,
     resultCardDescription: loaded.resultCardDescription,
     resultCardUrl: loaded.resultCardUrl,
     sourceFingerprint: loaded.sourceFingerprint,
+    ...(loaded.commentId === undefined ? {} : {
+      commentId: loaded.commentId,
+      commentAuthorId: loaded.commentAuthorId,
+    }),
   };
 }
 
@@ -178,7 +230,9 @@ function snapshotsMatch(
   return (
     sameTargets(first.targets, second.targets) &&
     first.resultCardDescription === second.resultCardDescription &&
-    first.sourceFingerprint === second.sourceFingerprint
+    first.sourceFingerprint === second.sourceFingerprint &&
+    first.commentId === second.commentId &&
+    first.commentAuthorId === second.commentAuthorId
   );
 }
 
@@ -191,13 +245,26 @@ export async function updateResultCardSafely(
   const description = renderResultDescription(
     initialSnapshot.resultCardDescription,
     report,
+    initialSnapshot.commentId ? "comment" : "description",
   );
-  const currentSnapshot = await captureReconciliationSnapshot(client, pluginId);
+  const currentSnapshot = await captureReconciliationSnapshot(client, pluginId, initialSnapshot.commentId);
   if (!snapshotsMatch(initialSnapshot, currentSnapshot)) {
     throw new ReconciliationConflictError();
   }
 
   try {
+    if (initialSnapshot.commentId) {
+      const updated = await client.updateResultComment(initialSnapshot.commentId, description);
+      if (updated.id !== initialSnapshot.commentId ||
+          updated.cardId !== initialSnapshot.targets.resultCardId ||
+          updated.boardId !== initialSnapshot.targets.boardId ||
+          updated.type !== "commentCard" ||
+          updated.authorId !== initialSnapshot.commentAuthorId ||
+          updated.text !== description) {
+        throw new TrelloApiError(503, "comment write could not be verified", true);
+      }
+      return { updatedCardUrl: currentSnapshot.resultCardUrl };
+    }
     const updatedCard = await client.updateResultCardDescription(description);
     return {
       updatedCardUrl:
@@ -207,6 +274,10 @@ export async function updateResultCardSafely(
           : currentSnapshot.resultCardUrl),
     };
   } catch (error) {
+    if (initialSnapshot.commentId && error instanceof TrelloApiError && !error.outcomeUnknown) {
+      if (error.status === 403) throw new CommentTargetError(403, "COMMENT_NOT_EDITABLE");
+      if (error.status === 404) throw new CommentTargetError(404, "COMMENT_NOT_FOUND");
+    }
     if (!(error instanceof TrelloApiError) || !error.outcomeUnknown) {
       throw error;
     }
@@ -214,11 +285,13 @@ export async function updateResultCardSafely(
     const afterWriteSnapshot = await captureReconciliationSnapshot(
       client,
       pluginId,
+      initialSnapshot.commentId,
     );
     if (
       afterWriteSnapshot.resultCardDescription === description &&
       afterWriteSnapshot.sourceFingerprint === initialSnapshot.sourceFingerprint &&
-      sameTargets(afterWriteSnapshot.targets, initialSnapshot.targets)
+      sameTargets(afterWriteSnapshot.targets, initialSnapshot.targets) &&
+      afterWriteSnapshot.commentAuthorId === initialSnapshot.commentAuthorId
     ) {
       return { updatedCardUrl: afterWriteSnapshot.resultCardUrl };
     }
@@ -236,6 +309,7 @@ export interface ReconciliationServiceOptions {
   requestId?: string;
   logger?: ServerLogger;
   now?: () => Date;
+  request?: ReconciliationRequest;
 }
 
 function upstreamFailure(error: TrelloApiError): ReconciliationExecution {
@@ -258,7 +332,7 @@ function paidCardUrl(card: TrelloCard): string {
 }
 
 function apiFailure(
-  status: 422 | 502 | 503,
+  status: 400 | 403 | 404 | 422 | 502 | 503,
   code: string,
   details: Record<string, unknown> = {},
 ): ReconciliationExecution {
@@ -367,11 +441,13 @@ export async function executeReconciliation(
     });
   };
 
-  const asOf = (options.now ?? (() => new Date()))();
+  const asOf = options.request?.asOf ?? (options.now ?? (() => new Date()))();
+  const range = options.request?.range ?? createReportRange(asOf);
+  if (!range) throw new Error("Invalid report range");
   const trelloReadStartedAt = stageStarted("trello_read");
   let loaded: LoadedReconciliationSnapshot;
   try {
-    loaded = await loadReconciliationSnapshot(options.client, options.pluginId);
+    loaded = await loadReconciliationSnapshot(options.client, options.pluginId, options.request?.commentId);
   } catch (error) {
     stageCompleted(
       "trello_read",
@@ -389,6 +465,9 @@ export async function executeReconciliation(
     );
     if (error instanceof TrelloApiError) {
       return upstreamFailure(error);
+    }
+    if (error instanceof CommentTargetError) {
+      return apiFailure(error.status, error.code);
     }
     throw error;
   }
@@ -440,12 +519,14 @@ export async function executeReconciliation(
         inspection.status === "valid"
           ? { status: "valid", values: inspection.values }
           : { status: "invalid", issues: inspection.issues };
+      if (!card.labels) throw new TrelloApiError(502, "Paid card labels missing");
       paidCards.push({
         id: card.id,
         name: card.name,
         idList: card.idList,
         closed: card.closed,
         url: paidCardUrl(card),
+        labels: card.labels,
         fields,
       });
     }
@@ -485,6 +566,7 @@ export async function executeReconciliation(
         fieldsConfig.fields.get("Loại chi phí")?.options?.values() ?? [],
       ),
     ],
+    range,
   );
   stageCompleted(
     "paid_card_validation",
@@ -574,6 +656,10 @@ export async function executeReconciliation(
         resultCardDescription: loaded.resultCardDescription,
         resultCardUrl: loaded.resultCardUrl,
         sourceFingerprint: loaded.sourceFingerprint,
+        ...(loaded.commentId === undefined ? {} : {
+          commentId: loaded.commentId,
+          commentAuthorId: loaded.commentAuthorId,
+        }),
       },
       result,
     );
@@ -583,23 +669,30 @@ export async function executeReconciliation(
       body: {
         status: "success",
         month: result.month,
+        start: result.start,
+        end: result.end,
         asOf: result.asOf,
+        totalCardCount: result.totalCardCount,
+        noInvoiceCardCount: result.noInvoiceCardCount,
+        noInvoiceSpentVnd: result.noInvoiceSpentVnd,
         totalSpentVnd: result.totalSpentVnd,
         cashSpentVnd: result.cashSpentVnd,
         bankTransferSpentVnd: result.bankTransferSpentVnd,
         spentByExpenseType: result.spentByExpenseType,
         updatedCardUrl,
+        updatedTarget: loaded.commentId ? "comment" : "description",
+        ...(loaded.commentId ? { updatedCommentId: loaded.commentId } : {}),
       },
     };
   } catch (error) {
-    if (error instanceof ResultCardDescriptionLimitError) {
+    if (error instanceof ResultCardDescriptionLimitError || error instanceof ResultCommentLimitError) {
       stageCompleted(
         "result_card_write",
         resultWriteStartedAt,
         "failed",
-        { code: "RESULT_DESCRIPTION_TOO_LONG" },
+        { code: error instanceof ResultCommentLimitError ? "RESULT_COMMENT_TOO_LONG" : "RESULT_DESCRIPTION_TOO_LONG" },
       );
-      return apiFailure(503, "RESULT_DESCRIPTION_TOO_LONG");
+      return apiFailure(503, error instanceof ResultCommentLimitError ? "RESULT_COMMENT_TOO_LONG" : "RESULT_DESCRIPTION_TOO_LONG");
     }
     if (error instanceof ResultCardReportError) {
       stageCompleted(
@@ -621,6 +714,10 @@ export async function executeReconciliation(
         },
       );
       return upstreamFailure(error);
+    }
+    if (error instanceof CommentTargetError) {
+      stageCompleted("result_card_write", resultWriteStartedAt, "failed", { code: error.code });
+      return apiFailure(error.status, error.code);
     }
     if (error instanceof ReconciliationConflictError) {
       stageCompleted(

@@ -5,6 +5,8 @@
 **Phạm vi tài liệu này:** nội dung và mạch lập luận; chưa phải slide, script thuyết trình hay hướng dẫn thao tác chi tiết.
 
 > **Trạng thái:** bản nháp để chốt thông điệp. Phần số liệu đo lường và cảm nhận cá nhân đang để chỗ trống. Chỉ điền dữ liệu aggregate đã kiểm tra; không đưa ảnh chụp, tên phiếu, người nhận tiền hay nội dung giao dịch thật vào bản lưu trong repo.
+>
+> Bản cập nhật range/comment/`NO_INVOICE` đã implement và test local/board test, nhưng chưa xác nhận deploy production. Deck PPTX đi kèm giữ các ví dụ baseline và có slide tóm tắt amendment cùng lưu ý triển khai. [Specs](./specs.md) là contract hiện hành.
 
 ## Thông điệp chính
 
@@ -36,14 +38,14 @@ Khi thu thập baseline từ workbook, chỉ dùng số tổng hợp cần thi�
 1. **Làm rõ đề nghị chi:** ghi tiêu đề, mục đích, số tiền, loại chi phí, hình thức thanh toán và chứng từ cần thiết ngay trên phiếu.
 2. **Rõ người chịu trách nhiệm ở từng bước:** requester tạo và gửi; Giám đốc review; Kế toán kiểm tra, thanh toán và ghi thời điểm thực chi.
 3. **Tạo dấu vết bàn giao:** assignee và comment cho biết ai cần xử lý tiếp và trạng thái/lý do khi phiếu chuyển cột.
-4. **Nhìn được số đã chi trong tháng:** một card kết quả hiển thị tháng báo cáo, thời gian cập nhật, tổng chi, tiền mặt, chuyển khoản và breakdown theo hạng mục.
-5. **Giữ dữ liệu có thể truy lại:** từng khoản chi vẫn nằm ở phiếu Trello gốc; card kết quả chỉ là phần tổng hợp tháng hiện tại.
+4. **Nhìn được số đã chi:** card kết quả hiển thị tháng báo cáo, thời gian cập nhật, tổng chi, tiền mặt, chuyển khoản và breakdown theo hạng mục. Bản mới local còn hỗ trợ chọn range, đếm phiếu và thống kê `NO_INVOICE`.
+5. **Giữ dữ liệu có thể truy lại:** từng khoản chi vẫn nằm ở phiếu Trello gốc; kết quả mặc định là tháng hiện tại, còn range lịch sử được tính lại từ dữ liệu nguồn hiện tại.
 
 ### Ngoài phạm vi
 
 - Hệ thống không tự quyết định khoản chi có hợp lý hay không; việc review/approve do người có trách nhiệm thực hiện.
 - Mục đích chi hiện được mô tả bằng nội dung phiếu/chứng từ; service không đánh giá nội dung có đủ rõ và hiện không có field người nhận/người hưởng riêng. Nhóm cần thống nhất nơi và cách ghi thông tin này; không trình bày nó như phần dữ liệu đã được service kiểm tra.
-- Hệ thống không tự assign người, comment, chuyển cột hoặc nhập Ngày thanh toán.
+- Hệ thống không tự assign người, tạo comment workflow, chuyển cột hoặc nhập Ngày thanh toán. Bản mới local có thể cập nhật comment báo cáo đã chỉ định trên card tổng.
 - Hệ thống không thay thế Sổ quỹ, không tính số dư, không tạo bản chốt sổ và không cung cấp dashboard lịch sử theo tháng.
 - Trello Free không cưỡng chế vai trò hoặc bắt buộc người dùng hoàn tất mọi bước; nhóm cần tuân thủ quy trình và xem activity khi cần.
 - Mục đích và người nhận/người hưởng cần được ghi theo quy ước thống nhất trong phần mô tả/tham chiếu của phiếu. Nếu muốn field người nhận có cấu trúc và được kiểm tra tự động, đó là một thay đổi phạm vi cần được duyệt riêng.
@@ -62,7 +64,9 @@ Mỗi lần chuyển cột, kể cả chuyển ngược để sửa, cần comme
 
 ### Kết quả hiển thị
 
-Card kết quả được cập nhật theo thứ tự: `Tháng báo cáo`, `Cập nhật`, `Tổng chi trong tháng`, `Chi tiền mặt trong tháng`, `Chi chuyển khoản trong tháng`, rồi `Chi theo hạng mục trong tháng`. Các giá trị VND trên card có dấu phẩy phân tách hàng nghìn. Hạng mục không phát sinh không có dòng riêng; tổng các hạng mục phải bằng tổng chi.
+Baseline production được chủ board báo đang hiển thị `Tháng báo cáo`, `Cập nhật`, tổng chi, tiền mặt, chuyển khoản và hạng mục. Bản mới local thêm `Đợt tính`, số card được cộng, số card/tổng chi có label native `NO_INVOICE`; chọn một hoặc nhiều tháng và ghi vào description hoặc comment sẵn có trên card tổng. Phần không hóa đơn vẫn nằm trong tổng; không có label không chứng minh có hóa đơn. Comment lịch sử không tự refresh, và báo cáo tính lại không phải bản chốt sổ. Thứ tự và format đầy đủ ở [spec Kế toán](./specs-ke-toan.md).
+
+Các giá trị VND trên card có dấu phẩy phân tách hàng nghìn. Hạng mục không phát sinh không có dòng riêng; tổng các hạng mục phải bằng tổng chi.
 
 Theo xác nhận của chủ board, production hiện có trigger khi ticket vào `Paid`, nút `Trigger Get Total` và cron 19:00 giờ Việt Nam. Host có thể ngủ khi idle và cần khoảng 50–60 giây cold start. Bố cục card đã được chủ board kiểm tra qua localhost. Đây là trạng thái owner-reported, không thay thế bằng chứng nghiệm thu đầy đủ P10 về deadline host, alert, failure/rollback và các kiểm tra system còn lại.
 

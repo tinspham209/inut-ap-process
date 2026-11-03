@@ -30,6 +30,21 @@ export interface TrelloCard {
   shortLink?: string;
   url?: string;
   description?: string;
+  labels?: TrelloLabel[];
+}
+
+export interface TrelloLabel {
+  id: string;
+  name: string;
+}
+
+export interface TrelloComment {
+  id: string;
+  type: string;
+  cardId: string;
+  boardId: string;
+  authorId: string;
+  text: string;
 }
 
 export interface TrelloPluginData {
@@ -75,6 +90,13 @@ export class TrelloApiError extends Error {
     this.name = "TrelloApiError";
     this.status = status;
     this.outcomeUnknown = outcomeUnknown;
+  }
+}
+
+export class TrelloCommentTargetError extends Error {
+  constructor() {
+    super("Trello action is not a comment");
+    this.name = "TrelloCommentTargetError";
   }
 }
 
@@ -146,6 +168,15 @@ function parseCard(value: unknown): TrelloCard {
   const shortLink = optionalString(record, "shortLink", "card");
   const url = optionalString(record, "url", "card");
   const description = optionalString(record, "desc", "card");
+  let labels: TrelloLabel[] | undefined;
+  if (record.labels !== undefined) {
+    if (!Array.isArray(record.labels)) throw invalidResponse("card labels");
+    labels = record.labels.map((value) => {
+      const label = asRecord(value, "card label");
+      if (typeof label.name !== "string") throw invalidResponse("card label");
+      return { id: requiredString(label, "id", "card label"), name: label.name };
+    });
+  }
   return {
     id: requiredString(record, "id", "card"),
     name: requiredString(record, "name", "card"),
@@ -155,6 +186,26 @@ function parseCard(value: unknown): TrelloCard {
     ...(shortLink ? { shortLink } : {}),
     ...(url ? { url } : {}),
     ...(description === undefined ? {} : { description }),
+    ...(labels === undefined ? {} : { labels }),
+  };
+}
+
+function parseComment(value: unknown): TrelloComment {
+  const record = asRecord(value, "comment action");
+  if (requiredString(record, "type", "comment action") !== "commentCard") {
+    throw new TrelloCommentTargetError();
+  }
+  const data = asRecord(record.data, "comment action data");
+  const card = asRecord(data.card, "comment action card");
+  const board = asRecord(data.board, "comment action board");
+  if (typeof data.text !== "string") throw invalidResponse("comment action text");
+  return {
+    id: requiredString(record, "id", "comment action"),
+    type: requiredString(record, "type", "comment action"),
+    cardId: requiredString(card, "id", "comment action card"),
+    boardId: requiredString(board, "id", "comment action board"),
+    authorId: requiredString(record, "idMemberCreator", "comment action"),
+    text: data.text,
   };
 }
 
@@ -433,7 +484,7 @@ export function createTrelloClient(options: TrelloClientOptions) {
       return getCardPages(
         `/boards/${encodeURIComponent(boardId)}/cards/all`,
         "board cards",
-        { fields: "id,name,idBoard,idList,closed,shortLink,url" },
+        { fields: "id,name,idBoard,idList,closed,shortLink,url,labels" },
       );
     },
 
@@ -446,12 +497,26 @@ export function createTrelloClient(options: TrelloClientOptions) {
         "list cards",
         {
           filter,
-          fields: "id,name,idBoard,idList,closed,shortLink,url",
+          fields: "id,name,idBoard,idList,closed,shortLink,url,labels",
         },
       );
     },
 
     getCard,
+
+    async getComment(commentId: string): Promise<TrelloComment> {
+      const value = await request(
+        `/actions/${encodeURIComponent(commentId)}`,
+        "comment action",
+        { fields: "id,type,data,idMemberCreator" },
+      );
+      return parseComment(value);
+    },
+
+    async getAuthenticatedMemberId(): Promise<string> {
+      const value = await request("/members/me", "authenticated member", { fields: "id" });
+      return requiredString(asRecord(value, "member"), "id", "member");
+    },
 
     async getBoardPluginData(boardId: string): Promise<TrelloPluginData[]> {
       const value = await request(
@@ -470,6 +535,29 @@ export function createTrelloClient(options: TrelloClientOptions) {
     },
 
     verifyConfiguredTargets,
+
+    async updateResultComment(commentId: string, text: string): Promise<TrelloComment> {
+      const target = verifiedTargets;
+      if (!target) throw new Error("Verify configured targets before updating a comment");
+      const value = await request(
+        `/cards/${encodeURIComponent(target.resultCardId)}/actions/${encodeURIComponent(commentId)}/comments`,
+        "result comment update",
+        {},
+        "PUT",
+        { text },
+      );
+      try {
+        const comment = parseComment(value);
+        if (comment.id !== commentId || comment.type !== "commentCard" ||
+            comment.cardId !== target.resultCardId || comment.boardId !== target.boardId ||
+            comment.text !== text) {
+          throw new Error("Mismatched comment");
+        }
+        return comment;
+      } catch {
+        throw new TrelloApiError(503, "result comment update response could not be verified", true);
+      }
+    },
 
     async updateResultCardDescription(
       description: string,
@@ -499,7 +587,9 @@ export function createTrelloClient(options: TrelloClientOptions) {
       if (
         updatedCard.id !== target.resultCardId ||
         updatedCard.idBoard !== target.boardId ||
-        updatedCard.idList === target.paidListId
+        updatedCard.idList === target.paidListId ||
+        updatedCard.closed ||
+        updatedCard.description !== description
       ) {
         throw new TrelloApiError(
           503,

@@ -211,6 +211,7 @@ describe("Trello read client", () => {
           ...syntheticResultCard(),
           desc: "Synthetic report",
         });
+
       }
       return jsonResponse(targetResponse(input));
     });
@@ -243,6 +244,45 @@ describe("Trello read client", () => {
     expect(
       fetchImpl.mock.calls.filter(([, init]) => init.method === "PUT"),
     ).toHaveLength(1);
+    expect(acquire).toHaveBeenCalledTimes(fetchImpl.mock.calls.length);
+  });
+
+  it.each([
+    { desc: "old content" },
+    { desc: "Synthetic report", closed: true },
+    { desc: undefined },
+  ])("treats a non-verifiable description PUT response as an unknown outcome", async (overrides) => {
+    const fetchImpl = vi.fn<FetchImplementation>(async (input, init) =>
+      init.method === "PUT"
+        ? jsonResponse(syntheticResultCard(overrides))
+        : jsonResponse(targetResponse(input)),
+    );
+    const client = createTrelloClient({ ...credentials, fetchImpl });
+    await client.verifyConfiguredTargets();
+    await expect(client.updateResultCardDescription("Synthetic report")).rejects.toMatchObject({
+      status: 503,
+      outcomeUnknown: true,
+    });
+  });
+
+  it("keeps comment text in the body and verifies the returned action", async () => {
+    const id = "0123456789abcdef01234567";
+    const text = "Synthetic financial report";
+    const action = {
+      id, type: "commentCard", idMemberCreator: "member",
+      data: { card: { id: "canonical-result-card-id" }, board: { id: "canonical-board-id" }, text },
+    };
+    const acquire = vi.fn(async () => {});
+    const fetchImpl = vi.fn<FetchImplementation>(async (input, init) =>
+      jsonResponse(init.method === "PUT" ? action : targetResponse(input)),
+    );
+    const client = createTrelloClient({ ...credentials, fetchImpl, rateLimiter: { acquire } });
+    await client.verifyConfiguredTargets();
+    await expect(client.updateResultComment(id, text)).resolves.toMatchObject({ id, text });
+    const write = fetchImpl.mock.calls.find(([, init]) => init.method === "PUT");
+    expect(write?.[0].search).toBe("");
+    expect(String(write?.[0])).not.toContain(text);
+    expect(JSON.parse(String(write?.[1].body))).toEqual({ text });
     expect(acquire).toHaveBeenCalledTimes(fetchImpl.mock.calls.length);
   });
 
