@@ -105,7 +105,7 @@ async function verifyReadOnlyAccess(): Promise<void> {
     board.id,
   );
 
-  const { valid, invalid, unread, issues } = await verifyPaidFields(cards, (id) => client.getCardPluginData(id), pluginId, amazingFieldsConfig);
+  const { valid, invalid, unread, issues } = verifyPaidFields(cards, pluginId, amazingFieldsConfig);
 
   console.log(
     JSON.stringify({

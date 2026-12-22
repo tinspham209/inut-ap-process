@@ -17,7 +17,11 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-function card(id: string, closed = false) {
+function card(
+  id: string,
+  closed = false,
+  pluginData: unknown = [],
+): Record<string, unknown> {
   return {
     id,
     name: "Synthetic card",
@@ -26,6 +30,7 @@ function card(id: string, closed = false) {
     closed,
     shortLink: id,
     url: `https://trello.com/c/${id}`,
+    pluginData,
   };
 }
 
@@ -119,14 +124,99 @@ describe("Trello read client", () => {
     expect(String(fetchImpl.mock.calls[0]?.[0])).toContain(
       "/1/boards/synthetic-board-id/cards/all",
     );
+    expect(String(fetchImpl.mock.calls[0]?.[0])).toContain(
+      "pluginData=true",
+    );
     expect(fetchImpl.mock.calls.every(([, init]) => init?.method === "GET")).toBe(
       true,
     );
   });
 
-  it("queries closed cards directly from the configured list", async () => {
+  it("handles 0 cards, short single page, and exact 1000-card terminal page", async () => {
+    const emptyFetch = vi.fn<FetchImplementation>(async () => jsonResponse([]));
+    const emptyClient = createTrelloClient({ ...credentials, fetchImpl: emptyFetch });
+    await expect(emptyClient.getBoardCards("synthetic-board-id")).resolves.toEqual([]);
+    expect(emptyFetch).toHaveBeenCalledTimes(1);
+
+    const shortFetch = vi.fn<FetchImplementation>(async () =>
+      jsonResponse([card("short-1", false, [{ idPlugin: "other-plugin", value: "x" }])]),
+    );
+    const shortClient = createTrelloClient({ ...credentials, fetchImpl: shortFetch });
+    await expect(shortClient.getBoardCards("synthetic-board-id")).resolves.toHaveLength(1);
+    expect(shortFetch).toHaveBeenCalledTimes(1);
+
+    const fullPage = Array.from({ length: 1000 }, (_, index) => card(`full-${index + 1}`));
+    const boundaryFetch = vi.fn<FetchImplementation>(async (input) =>
+      jsonResponse(input.searchParams.has("before") ? [] : fullPage),
+    );
+    const boundaryClient = createTrelloClient({ ...credentials, fetchImpl: boundaryFetch });
+    await expect(boundaryClient.getBoardCards("synthetic-board-id")).resolves.toHaveLength(1000);
+    expect(boundaryFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("accepts identical duplicate card IDs and rejects conflicting duplicates", async () => {
+    const first = {
+      ...card("dup-1", false, [
+        { idPlugin: "p-b", value: "2" },
+        { idPlugin: "p-a", value: "1" },
+      ]),
+      labels: [
+        { id: "l-b", name: "B" },
+        { id: "l-a", name: "A" },
+      ],
+    };
+    const identicalReordered = {
+      ...card("dup-1", false, [
+        { idPlugin: "p-a", value: "1" },
+        { idPlugin: "p-b", value: "2" },
+      ]),
+      labels: [
+        { id: "l-a", name: "A" },
+        { id: "l-b", name: "B" },
+      ],
+    };
+    const okFetch = vi.fn<FetchImplementation>(async () =>
+      jsonResponse([first, identicalReordered]),
+    );
+    const okClient = createTrelloClient({ ...credentials, fetchImpl: okFetch });
+    await expect(okClient.getBoardCards("synthetic-board-id")).resolves.toHaveLength(1);
+
+    const conflicting = {
+      ...card("dup-1", false, [{ idPlugin: "p-a", value: "DIFFERENT" }]),
+    };
+    const badFetch = vi.fn<FetchImplementation>(async () =>
+      jsonResponse([first, conflicting]),
+    );
+    const badClient = createTrelloClient({ ...credentials, fetchImpl: badFetch });
+    await expect(badClient.getBoardCards("synthetic-board-id")).rejects.toMatchObject({
+      status: 502,
+    });
+  });
+
+  it.each([
+    ["missing", undefined],
+    ["null", null],
+    ["non-array", { idPlugin: "p" }],
+    ["missing idPlugin", [{ value: "x" }]],
+    ["non-string value", [{ idPlugin: "p", value: 123 }]],
+  ])("rejects card pages with %s embedded pluginData", async (_label, pluginData) => {
+    const raw = card("bad-card");
+    if (pluginData === undefined) {
+      delete raw.pluginData;
+    } else {
+      raw.pluginData = pluginData;
+    }
+    const fetchImpl = vi.fn<FetchImplementation>(async () => jsonResponse([raw]));
+    const client = createTrelloClient({ ...credentials, fetchImpl });
+    await expect(client.getBoardCards("synthetic-board-id")).rejects.toMatchObject({
+      status: 502,
+    });
+  });
+
+  it("queries closed cards directly from the configured list with pluginData", async () => {
+    const pluginData = [{ idPlugin: "synthetic-plugin-id", value: "synthetic-opaque-value" }];
     const fetchImpl = vi.fn<FetchImplementation>(async () =>
-      jsonResponse([card("synthetic-archived-card", true)]),
+      jsonResponse([card("synthetic-archived-card", true, pluginData)]),
     );
     const client = createTrelloClient({ ...credentials, fetchImpl });
 
@@ -137,11 +227,13 @@ describe("Trello read client", () => {
 
     expect(cards).toHaveLength(1);
     expect(cards[0]?.closed).toBe(true);
+    expect(cards[0]?.pluginData).toEqual(pluginData);
     const requestUrl = String(fetchImpl.mock.calls[0]?.[0]);
     expect(requestUrl).toContain(
       "/1/lists/synthetic-paid-list-id/cards",
     );
     expect(requestUrl).toContain("filter=closed");
+    expect(requestUrl).toContain("pluginData=true");
   });
 
   it("fails instead of returning incomplete cards when pagination stalls", async () => {

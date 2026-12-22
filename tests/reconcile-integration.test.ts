@@ -67,6 +67,7 @@ interface ScenarioOptions {
   mutateCommentOnSecondRead?: boolean;
   omitPaidLabels?: boolean;
   omitResultDescription?: boolean;
+  embeddedPluginDataOverride?: unknown;
 }
 
 function sourceCard(spec: CardSpec, index: number): TrelloCard {
@@ -178,6 +179,7 @@ function createScenario(options: ScenarioOptions = {}) {
     closed: false,
     shortLink: resultCardIdInput,
     url: `https://trello.com/c/${resultCardIdInput}`,
+    pluginData: [],
     ...(options.omitResultDescription ? {} : { desc: state.resultDescription }),
   });
 
@@ -246,16 +248,55 @@ function createScenario(options: ScenarioOptions = {}) {
       return Response.json(boardPluginData);
     }
     if (url.pathname === `/1/boards/${canonicalBoardId}/cards/all`) {
-      state.boardCardReads += 1;
+      const isFirstPage = !url.searchParams.has("before");
+      if (isFirstPage) {
+        state.boardCardReads += 1;
+      }
+      if (
+        state.always429CardId &&
+        cards.some((card) => card.id === state.always429CardId)
+      ) {
+        return new Response("", { status: 429 });
+      }
+      if (
+        state.transient429CardId &&
+        state.boardCardReads === 2 &&
+        isFirstPage &&
+        !state.cardDataRead429Sent.has(state.transient429CardId)
+      ) {
+        state.cardDataRead429Sent.add(state.transient429CardId);
+        return new Response("", {
+          status: 429,
+          headers: { "Retry-After": "0" },
+        });
+      }
       const boardCards = [...cards.map((card, index) => {
+        const pluginData =
+          state.mutateCardPluginDataOnSecondRead === card.id &&
+          state.boardCardReads === 2
+            ? pluginDataForCard({
+                ...validCardData,
+                [fieldIds.amount]: 9_999,
+              })
+            : (cardPluginData.get(card.id) ?? defaultPluginData);
+        const withPluginData: Record<string, unknown> = {
+          ...card,
+          ...(options.embeddedPluginDataOverride === "omit"
+            ? {}
+            : {
+                pluginData:
+                  options.embeddedPluginDataOverride !== undefined
+                    ? options.embeddedPluginDataOverride
+                    : pluginData,
+              }),
+        };
         if (options.omitPaidLabels && card.idList === paidListId) {
-          const { labels: _labels, ...withoutLabels } = card;
-          return withoutLabels;
+          delete withPluginData.labels;
         }
         if (options.mutateLabelsOnSecondRead && state.boardCardReads > 1 && index === 0) {
-          return { ...card, labels: [{ id: "new-label", name: "NO_INVOICE" }] };
+          withPluginData.labels = [{ id: "new-label", name: "NO_INVOICE" }];
         }
-        return card;
+        return withPluginData;
       }), resultCardRecord()];
       return Response.json(
         url.searchParams.has("before")
@@ -1041,6 +1082,48 @@ describe("full reconciliation integration with fake HTTP", () => {
     expect(response.status).toBe(503);
     expect(body).toMatchObject({ code: "TRELLO_UPSTREAM_FAILURE" });
     expect(scenario.state.putTargets).toHaveLength(0);
+  });
+
+  it("reads multi-page boards without per-card pluginData requests and catches later-page drift", async () => {
+    const cards = Array.from({ length: 1002 }, (_, index) => ({
+      id: `synthetic-mp-card-${index + 1}`,
+    }));
+    const okScenario = createScenario({ cards });
+    const okResponse = await postReconcile(okScenario.app);
+    expect(okResponse.status).toBe(200);
+    expect(
+      okScenario.state.calls.filter((call) =>
+        /^\/1\/cards\/.+\/pluginData$/.test(call.path),
+      ),
+    ).toHaveLength(0);
+
+    const driftScenario = createScenario({
+      cards,
+      mutateCardPluginDataOnSecondRead: "synthetic-mp-card-1002",
+    });
+    const driftResponse = await postReconcile(driftScenario.app);
+    expect(driftResponse.status).toBe(409);
+    expect(driftScenario.state.putTargets).toHaveLength(0);
+  });
+
+  it.each([
+    ["missing", "omit"],
+    ["null", null],
+    ["malformed", "not-an-array"],
+  ] as const)("fails closed before write when embedded pluginData is %s without logging raw data", async (_label, override) => {
+    const scenario = createScenario({
+      cards: [{ id: "synthetic-bad-embedded-card" }],
+      embeddedPluginDataOverride: override,
+    });
+    const response = await postReconcile(scenario.app);
+    const body = await response.json();
+    expect(response.status).toBe(503);
+    expect(body).toMatchObject({ code: "TRELLO_UPSTREAM_FAILURE" });
+    expect(scenario.state.putTargets).toHaveLength(0);
+    const combined = JSON.stringify(body) + scenario.state.logs.join("\n");
+    expect(combined).toContain('"upstreamStatus":502');
+    expect(combined).not.toContain("not-an-array");
+    expect(combined).not.toContain("synthetic-api-token");
   });
 
   it("confirms an ambiguous committed PUT by read-back without retrying", async () => {

@@ -1,10 +1,10 @@
-# Spec Delta
+# paid-card-snapshot Specification
 
 ## Purpose
 
 Collect a complete and consistent set of Paid card metadata and Amazing Fields data for reconciliation with bounded Trello requests.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Collect complete Paid card snapshots
 The system SHALL collect every unique Paid card, including archived cards, with its required metadata, labels and plugin data across all board-card pages.
@@ -33,10 +33,10 @@ The system SHALL retrieve card plugin data together with each page of board-card
 - **THEN** the system obtains all required pages without issuing per-Paid-card plugin-data requests in the normal path
 
 ### Requirement: Reject incomplete source responses
-The system SHALL fail closed if card metadata, labels or embedded plugin data cannot be reliably read, and SHALL preserve existing Paid validation for a complete empty plugin-data array.
+The system SHALL fail closed if card metadata, labels or embedded plugin data on any card page cannot be reliably read, or if duplicate card IDs across or within pages carry conflicting parsed payloads, and SHALL preserve existing Paid validation for a complete empty plugin-data array.
 
 #### Scenario: Embedded data unavailable
-- **WHEN** a page omits embedded pluginData, returns an invalid shape, or pagination fails
+- **WHEN** a page omits embedded pluginData on any card, returns an invalid shape, returns conflicting payloads for a duplicate card ID, or pagination fails
 - **THEN** reconciliation fails without issuing a result write or claiming success
 
 #### Scenario: Valid empty plugin data

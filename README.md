@@ -72,14 +72,20 @@ pnpm run build
 ```
 
 `pnpm run verify:trello-read` is the separate, **read-only** board-test
-compatibility probe. It checks board/list/result-card identity, pagination,
-archived-Paid discovery, and all Paid card fields against resolved board
-configuration. After
+compatibility probe. It checks board/list/result-card identity, paginated
+`pluginData=true` card reads, archived-Paid discovery (including the
+`getListCards(paidListId, "closed")` fallback when no archived Paid card is
+returned by the board-card read), and all Paid card fields against resolved
+board configuration. After
 the archived fixture has been restored and P02 proof is recorded, P10 may run
 the clean-board check as
 `pnpm run verify:trello-read -- --allow-no-archived`. The optional flag does
 not change the default archived-proof requirement. Trello calls are read-only;
 CFG-RK uses a read-only POST to the Amazing Fields configuration service.
+Both reconciliation and verification fail closed (upstream 502, returned by the
+API as HTTP 503 `TRELLO_UPSTREAM_FAILURE`) if any returned card page omits,
+nulls, or malforms embedded `pluginData`, or returns conflicting duplicate card
+payloads; a present empty array `[]` continues through Paid card validation.
 Output is redacted metadata and never contains field values or raw pluginData.
 
 ## Configuration check and logs

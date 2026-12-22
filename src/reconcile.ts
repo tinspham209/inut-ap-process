@@ -30,6 +30,7 @@ import {
   TrelloApiError,
   TrelloCommentTargetError,
   type TrelloCard,
+  type TrelloCardWithPluginData,
   type TrelloComment,
   type TrelloPluginData,
   type VerifiedTrelloTargets,
@@ -40,8 +41,7 @@ export interface ResultCardServiceClient {
   verifyConfiguredTargets(): Promise<VerifiedTrelloTargets>;
   getCard(cardId: string): Promise<TrelloCard>;
   getBoardPluginData(boardId: string): Promise<TrelloPluginData[]>;
-  getBoardCards(boardId: string): Promise<TrelloCard[]>;
-  getCardPluginData(cardId: string): Promise<TrelloPluginData[]>;
+  getBoardCards(boardId: string): Promise<TrelloCardWithPluginData[]>;
   updateResultCardDescription(description: string): Promise<TrelloCard>;
   getComment(commentId: string): Promise<TrelloComment>;
   getAuthenticatedMemberId(): Promise<string>;
@@ -173,16 +173,16 @@ async function loadReconciliationSnapshot(
     throw new ReconciliationConflictError();
   }
 
-  const paidCardMetadata = boardCards
+  const paidCards = boardCards
     .filter((card) => card.idList === targets.paidListId)
-    .sort((first, second) => first.id.localeCompare(second.id));
-  const paidCards = await Promise.all(
-    paidCardMetadata.map(async (card) => {
+    .sort((first, second) => first.id.localeCompare(second.id))
+    .map((card) => {
       if (!card.labels) throw new TrelloApiError(502, "Paid card labels missing");
-      const pluginData = await client.getCardPluginData(card.id);
-      return { card: { ...card, labels: card.labels }, pluginData };
-    }),
-  );
+      if (!Array.isArray(card.pluginData)) {
+        throw new TrelloApiError(502, "Paid card pluginData missing");
+      }
+      return { card: { ...card, labels: card.labels }, pluginData: card.pluginData };
+    });
   const cardSnapshot = paidCards.map(({ card, pluginData }) => ({
         id: card.id,
         idList: card.idList,

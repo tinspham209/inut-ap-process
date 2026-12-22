@@ -33,6 +33,10 @@ export interface TrelloCard {
   labels?: TrelloLabel[];
 }
 
+export interface TrelloCardWithPluginData extends TrelloCard {
+  pluginData: TrelloPluginData[];
+}
+
 export interface TrelloLabel {
   id: string;
   name: string;
@@ -223,6 +227,44 @@ function parsePluginData(value: unknown): TrelloPluginData[] {
   });
 }
 
+function parseCardWithPluginData(value: unknown): TrelloCardWithPluginData {
+  const record = asRecord(value, "card");
+  return {
+    ...parseCard(record),
+    pluginData: parsePluginData(record.pluginData),
+  };
+}
+
+function canonicalCardPayload(card: TrelloCardWithPluginData): string {
+  const labels = card.labels
+    ? [...card.labels]
+        .map(({ id, name }) => ({ id, name }))
+        .sort((a, b) => a.id.localeCompare(b.id) || a.name.localeCompare(b.name))
+    : undefined;
+  const pluginData = [...card.pluginData]
+    .map(({ idPlugin, value }) => ({
+      idPlugin,
+      ...(value === undefined ? {} : { value }),
+    }))
+    .sort(
+      (a, b) =>
+        a.idPlugin.localeCompare(b.idPlugin) ||
+        (a.value ?? "").localeCompare(b.value ?? ""),
+    );
+  return JSON.stringify({
+    id: card.id,
+    name: card.name,
+    idBoard: card.idBoard,
+    idList: card.idList,
+    closed: card.closed,
+    shortLink: card.shortLink,
+    url: card.url,
+    description: card.description,
+    labels,
+    pluginData,
+  });
+}
+
 function parseArray<T>(
   value: unknown,
   detail: string,
@@ -383,20 +425,31 @@ export function createTrelloClient(options: TrelloClientOptions) {
     path: string,
     resource: string,
     params: Record<string, string>,
-  ): Promise<TrelloCard[]> {
-    const cards = new Map<string, TrelloCard>();
+  ): Promise<TrelloCardWithPluginData[]> {
+    const cards = new Map<string, TrelloCardWithPluginData>();
+    const cardPayloads = new Map<string, string>();
     const seenCursors = new Set<string>();
     let before: string | undefined;
 
     for (;;) {
       const value = await request(path, resource, {
         ...params,
+        pluginData: "true",
         limit: String(CARD_PAGE_SIZE),
         ...(before ? { before } : {}),
       });
-      const page = parseArray(value, "cards", parseCard);
+      const page = parseArray(value, "cards", parseCardWithPluginData);
       for (const item of page) {
+        const payload = canonicalCardPayload(item);
+        const existingPayload = cardPayloads.get(item.id);
+        if (existingPayload !== undefined && existingPayload !== payload) {
+          throw new TrelloApiError(
+            502,
+            "card pagination returned conflicting duplicate card data",
+          );
+        }
         cards.set(item.id, item);
+        cardPayloads.set(item.id, payload);
       }
       if (page.length < CARD_PAGE_SIZE) {
         return [...cards.values()];
@@ -480,7 +533,7 @@ export function createTrelloClient(options: TrelloClientOptions) {
     getBoard,
     getBoardLists,
 
-    async getBoardCards(boardId: string): Promise<TrelloCard[]> {
+    async getBoardCards(boardId: string): Promise<TrelloCardWithPluginData[]> {
       return getCardPages(
         `/boards/${encodeURIComponent(boardId)}/cards/all`,
         "board cards",
@@ -491,7 +544,7 @@ export function createTrelloClient(options: TrelloClientOptions) {
     async getListCards(
       listId: string,
       filter: TrelloCardFilter = "all",
-    ): Promise<TrelloCard[]> {
+    ): Promise<TrelloCardWithPluginData[]> {
       return getCardPages(
         `/lists/${encodeURIComponent(listId)}/cards`,
         "list cards",

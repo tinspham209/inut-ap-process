@@ -9,7 +9,11 @@ import {
   updateResultCardSafely,
   type ResultCardServiceClient,
 } from "../src/reconcile.js";
-import { TrelloApiError, type TrelloCard } from "../src/trello/client.js";
+import {
+  TrelloApiError,
+  type TrelloCard,
+  type TrelloCardWithPluginData,
+} from "../src/trello/client.js";
 import { makeAmazingFieldsFixture, validConfig, validFields } from "./fixtures/amazing-fields.js";
 
 const targets = {
@@ -39,7 +43,7 @@ interface TestState {
   description: string;
   boardConfigValue: string;
   sourceValue: string;
-  paidCards: TrelloCard[];
+  paidCards: TrelloCardWithPluginData[];
   resultBoardId: string;
   resultListId: string;
   putBehavior: "normal" | "ambiguous-applied" | "ambiguous-not-applied";
@@ -60,6 +64,7 @@ function makeClient() {
         labels: [],
         shortLink: "synthetic-paid-card",
         url: "https://trello.com/c/synthetic-paid-card",
+        pluginData: [],
       },
     ],
     resultBoardId: targets.boardId,
@@ -93,10 +98,11 @@ function makeClient() {
     getBoardPluginData: async () => [
       { idPlugin: pluginId, value: state.boardConfigValue },
     ],
-    getBoardCards: async () => state.paidCards,
-    getCardPluginData: async () => [
-      { idPlugin: pluginId, value: state.sourceValue },
-    ],
+    getBoardCards: async () =>
+      state.paidCards.map((card) => ({
+        ...card,
+        pluginData: [{ idPlugin: pluginId, value: state.sourceValue }],
+      })),
     updateResultCardDescription: update,
     getComment: async () => { throw new Error("Unexpected comment read"); },
     getAuthenticatedMemberId: async () => { throw new Error("Unexpected member read"); },
@@ -397,6 +403,7 @@ describe("result-card output and safe writer", () => {
             labels: [],
             shortLink: "synthetic-new-paid-card",
             url: "https://trello.com/c/synthetic-new-paid-card",
+            pluginData: [],
           },
         ];
       } else if (change === "card pluginData") {
