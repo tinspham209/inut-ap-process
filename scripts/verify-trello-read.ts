@@ -3,9 +3,9 @@ import {
   type TrelloPluginData,
 } from "../src/trello/client.js";
 import {
-  parseAmazingFieldsCard,
-  parseAmazingFieldsConfig,
+  resolveAmazingFieldsConfig,
 } from "../src/trello/amazing-fields.js";
+import { verifyPaidFields } from "../src/trello/verify-paid.js";
 
 function requiredEnvironmentVariable(name: string): string {
   const value = process.env[name]?.trim();
@@ -99,41 +99,32 @@ async function verifyReadOnlyAccess(): Promise<void> {
   if (!hasPluginData(boardPluginData, pluginId)) {
     throw new Error("Amazing Fields board pluginData was not found");
   }
-  const amazingFieldsConfig = parseAmazingFieldsConfig(
+  const amazingFieldsConfig = await resolveAmazingFieldsConfig(
     boardPluginData,
     pluginId,
     board.id,
   );
 
-  const sampleCard = cards.find((card) => !card.closed);
-  if (!sampleCard) {
-    throw new Error("No active Paid card is available for pluginData verification");
-  }
-  const cardPluginData = await client.getCardPluginData(sampleCard.id);
-  if (!hasPluginData(cardPluginData, pluginId)) {
-    throw new Error("Amazing Fields card pluginData was not found on an active Paid card");
-  }
-  const parsedFields = parseAmazingFieldsCard(
-    cardPluginData,
-    pluginId,
-    amazingFieldsConfig,
-  );
+  const { valid, invalid, unread, issues } = await verifyPaidFields(cards, (id) => client.getCardPluginData(id), pluginId, amazingFieldsConfig);
 
   console.log(
     JSON.stringify({
-      status: "read-only verification passed",
+      status: unread ? "incomplete" : invalid ? "invalid" : "read-only verification passed",
       boardId: board.id,
       paidListId,
       resultCardId: resultCard.id,
       paidCardCount: cards.length,
       archivedPaidCount,
       boardPluginDataPresent: true,
-      cardPluginDataPresent: true,
       amazingFieldsVersion: amazingFieldsConfig.version,
       requiredFieldCount: amazingFieldsConfig.fields.size,
-      paymentTimestampHasTimezone: parsedFields.paidAt.endsWith("Z"),
+      validCardCount: valid,
+      invalidCardCount: invalid,
+      unreadCardCount: unread,
+      issues,
     }),
   );
+  if (unread || invalid) process.exitCode = 1;
 }
 
 verifyReadOnlyAccess().catch((error: unknown) => {

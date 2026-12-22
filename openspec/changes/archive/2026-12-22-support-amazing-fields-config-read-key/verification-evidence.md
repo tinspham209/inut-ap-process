@@ -1,0 +1,13 @@
+# Read-only verification evidence
+
+2026-12-22, local environment: configured board CFG-RK version 22, 134 Paid (0 archived), 134 field-valid, 0 invalid, 0 unread. The seven cards identified in the earlier 422 remain active in Paid and each passed current field inspection. This does not explain the historical 422 or prove actual payment dates.
+
+Legacy test board CFG version 19: 7 Paid (0 archived), 7 field-valid, 0 invalid, 0 unread. Both runs used `node --env-file=<environment> --import tsx scripts/verify-trello-read.ts --allow-no-archived` before the helper extraction; absence of an archived fixture is not archived-card evidence.
+
+On the test board, a representative Paid card's four decoded values were compared read-only with Amazing Fields UI: amount, expense type, payment method and Vietnam-local date/time each matched. No values or read key recorded here.
+
+A fresh full configured-board read-only verifier after helper extraction completed in 17.39 seconds with 134 valid, 0 invalid, 0 unread and 0 archived. Two sequential read-only `captureReconciliationSnapshot` calls took 13.255 seconds and 19.863 seconds, respectively (33.118 seconds combined), with equal source fingerprints. The production host's actual request deadline is not verified; this duration can exceed a 30-second limit and excludes report/write time, so check the deployed deadline before rollout.
+
+Local checks: `pnpm test` passed 169 tests, `pnpm run typecheck`, `pnpm run build`, and `openspec validate support-amazing-fields-config-read-key --strict` passed. Test-board live writes and synthetic Telegram messages were not run: suitable isolated fixtures for success, 422 and conflict were not established without altering board data; the integration suite exercises these branches with fake HTTP. Archived-Paid live fixture unavailable.
+
+Final verification after correcting configuration-stage logging: all 13 tracked tasks complete; the six capability requirements and their scenarios were checked against resolver, reconciliation, logger, read-only verifier and tests. The previously inaccurate configuration-stage timing was corrected and covered by integration test. Final `pnpm test`: 169/169 passed; typecheck, build, strict OpenSpec validation and `git diff --check` passed. Authenticated local `GET /v1/config-check` returned 200/ready with board configuration passed and Telegram configured but not tested. No production reconcile/write was performed. Real archived-Paid fixture, actual host deadline, and live test-board write/notification branches remain unverified as described above; mock integration tests cover those branches.

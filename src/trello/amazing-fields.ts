@@ -55,9 +55,11 @@ export type AmazingFieldsCardInspection =
     };
 
 export class AmazingFieldsConfigError extends Error {
+  readonly reason: "CONFIG_KEY_INVALID" | "CONFIG_SERVICE_FAILED" | "CONFIG_SCHEMA_INVALID";
   constructor(detail: string) {
     super(`Amazing Fields board configuration ${detail}`);
     this.name = "AmazingFieldsConfigError";
+    this.reason = detail === "has an invalid read key" ? "CONFIG_KEY_INVALID" : detail === "service unavailable or refused" ? "CONFIG_SERVICE_FAILED" : "CONFIG_SCHEMA_INVALID";
   }
 }
 
@@ -217,9 +219,14 @@ export function parseAmazingFieldsConfig(
     throw new AmazingFieldsConfigError("does not match the configured board or schema");
   }
 
+  return parseFieldDefinitions(decoded.fields, boardId, SUPPORTED_CONFIG_VERSION);
+}
+
+function parseFieldDefinitions(rawFields: unknown[], boardId: string, version: number): AmazingFieldsConfig {
+
   const fields = new Map<AmazingFieldName, AmazingFieldConfig>();
   const fieldIds = new Set<string>();
-  for (const rawField of decoded.fields) {
+  for (const rawField of rawFields) {
     if (!isRecord(rawField)) {
       throw new AmazingFieldsConfigError("contains an invalid field");
     }
@@ -243,9 +250,50 @@ export function parseAmazingFieldsConfig(
 
   return {
     boardId,
-    version: SUPPORTED_CONFIG_VERSION,
+    version,
     fields,
   };
+}
+
+export async function resolveAmazingFieldsConfig(
+  pluginData: TrelloPluginData[], pluginId: string, boardId: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<AmazingFieldsConfig> {
+  const records = pluginData.filter((item) => item.idPlugin === pluginId);
+  if (records.length !== 1 || typeof records[0]?.value !== "string") {
+    throw new AmazingFieldsConfigError("could not be decoded");
+  }
+  let envelope: unknown;
+  try { envelope = JSON.parse(records[0].value); } catch {
+    throw new AmazingFieldsConfigError("could not be decoded");
+  }
+  if (!isRecord(envelope)) throw new AmazingFieldsConfigError("has an unsupported shape");
+  if (!Object.hasOwn(envelope, "CFG-RK")) return parseAmazingFieldsConfig(pluginData, pluginId, boardId);
+  const key = envelope["CFG-RK"];
+  const match = typeof key === "string" ? /^([0-9a-f]{24}):([A-Za-z0-9_-]{22})$/.exec(key) : null;
+  if (!match || match[1] !== boardId) throw new AmazingFieldsConfigError("has an invalid read key");
+  let response: Response | undefined;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      response = await fetchImpl("https://us-central1-amazing-powerups.cloudfunctions.net/procapi/boardConfig.read", {
+        method: "POST", redirect: "error", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ boardId, readKey: match[2] }), signal: AbortSignal.timeout(5000),
+      });
+      if (response.ok || (response.status !== 429 && response.status < 500)) break;
+    } catch { response = undefined; }
+    if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 200 * (attempt + 1)));
+  }
+  if (!response?.ok) throw new AmazingFieldsConfigError("service unavailable or refused");
+  let data: unknown;
+  try { data = await response.json(); } catch { throw new AmazingFieldsConfigError("has an unsupported shape"); }
+  if (!isRecord(data) || !isRecord(data.result) || !isRecord(data.result.data)) {
+    throw new AmazingFieldsConfigError("has an unsupported shape");
+  }
+  const config = data.result.data;
+  if (config.version !== 22 || !isRecord(config.fields)) {
+    throw new AmazingFieldsConfigError("has an unsupported version or shape");
+  }
+  return parseFieldDefinitions(Object.values(config.fields), boardId, 22);
 }
 
 function cardDataError(

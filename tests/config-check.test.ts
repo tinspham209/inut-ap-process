@@ -5,6 +5,7 @@ import {
   syntheticBoardId,
   syntheticPluginId,
   validConfig,
+  validFields,
 } from "./fixtures/amazing-fields.js";
 
 const targets = {
@@ -14,6 +15,18 @@ const targets = {
 };
 
 describe("read-only runtime configuration check", () => {
+  it("resolves read-key configuration using the same checks", async () => {
+    const boardId = "0123456789abcdef01234567";
+    const client = {
+      verifyConfiguredTargets: async () => ({ ...targets, boardId }),
+      getBoardPluginData: async () => [{ idPlugin: syntheticPluginId, value: JSON.stringify({ "CFG-RK": `${boardId}:abcdefghijklmnopqrstuv` }) }],
+    };
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ result: { data: { version: 22, fields: Object.fromEntries(validFields.map((f) => [f.id, f])) } } })));
+    try {
+      const result = await checkRuntimeConfiguration({ client, pluginId: syntheticPluginId, telegramConfigured: true });
+      expect(result.ready).toBe(true);
+    } finally { vi.unstubAllGlobals(); }
+  });
   it("checks Trello target access and Amazing Fields CFG without writes", async () => {
     const fixture = makeAmazingFieldsFixture();
     const client = {

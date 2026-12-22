@@ -72,14 +72,15 @@ pnpm run build
 ```
 
 `pnpm run verify:trello-read` is the separate, **read-only** board-test
-compatibility probe. Its default P02 mode checks board/list/result-card
-identity, pagination, and archived-Paid discovery. The P04 parser mode also
-checks Amazing Fields CFG/FD decoding and timestamp timezone metadata. After
+compatibility probe. It checks board/list/result-card identity, pagination,
+archived-Paid discovery, and all Paid card fields against resolved board
+configuration. After
 the archived fixture has been restored and P02 proof is recorded, P10 may run
 the clean-board check as
 `pnpm run verify:trello-read -- --allow-no-archived`. The optional flag does
-not change the default archived-proof requirement. Every mode uses GET only;
-output is redacted metadata and never contains field values or raw pluginData.
+not change the default archived-proof requirement. Trello calls are read-only;
+CFG-RK uses a read-only POST to the Amazing Fields configuration service.
+Output is redacted metadata and never contains field values or raw pluginData.
 
 ## Configuration check and logs
 
@@ -127,6 +128,12 @@ Example diagnostic results:
 
 If a check fails, fix the indicated local configuration or Trello access and
 call `GET /v1/config-check` again before `POST /v1/reconcile`.
+
+Board configuration may use inline `CFG` or `CFG-RK`. The latter uses an
+undocumented Amazing Fields service; its read key must never be logged. A
+configuration failure stops reconciliation; safe log reasons distinguish an
+invalid key, service failure, or incompatible schema. Resolve the cause and
+retry the read-only check; do not fall back to stale configuration.
 
 ## HTTP API
 

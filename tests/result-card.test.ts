@@ -10,9 +10,10 @@ import {
   type ResultCardServiceClient,
 } from "../src/reconcile.js";
 import { TrelloApiError, type TrelloCard } from "../src/trello/client.js";
+import { makeAmazingFieldsFixture, validConfig, validFields } from "./fixtures/amazing-fields.js";
 
 const targets = {
-  boardId: "synthetic-board-id",
+  boardId: "0123456789abcdef01234567",
   paidListId: "synthetic-paid-list-id",
   resultCardId: "synthetic-result-card-id",
 };
@@ -47,7 +48,7 @@ interface TestState {
 function makeClient() {
   const state: TestState = {
     description: "Owner note\n\nFooter",
-    boardConfigValue: "synthetic-cfg-payload",
+    boardConfigValue: makeAmazingFieldsFixture({ config: { ...validConfig, boardId: targets.boardId } }).boardPluginData[0]!.value,
     sourceValue: "synthetic-fd-payload",
     paidCards: [
       {
@@ -106,6 +107,51 @@ function makeClient() {
 }
 
 describe("result-card output and safe writer", () => {
+  it("rejects remote option order drift without a Trello marker change", async () => {
+    const { client, state, update } = makeClient();
+    state.boardConfigValue = JSON.stringify({ "CFG-RK": `${targets.boardId}:abcdefghijklmnopqrstuv`, "CFG-HASH": "1" });
+    let reads = 0;
+    const fetcher = vi.fn(async () => {
+      reads++;
+      const fields = validFields.map((field) => field.name === "Loại chi phí" && reads > 1 ? { ...field, options: [...field.options as Array<unknown>].reverse() } : field);
+      return Response.json({ result: { data: { version: 22, fields: Object.fromEntries(fields.map((f) => [f.id, f])) } } });
+    });
+    vi.stubGlobal("fetch", fetcher);
+    try {
+      const snapshot = await captureReconciliationSnapshot(client, pluginId);
+      await expect(updateResultCardSafely(client, pluginId, snapshot, report)).rejects.toBeInstanceOf(ReconciliationConflictError);
+      expect(update).not.toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); }
+  });
+  it("preserves uncertain write outcome if remote verification fails", async () => {
+    const { client, state } = makeClient();
+    state.boardConfigValue = JSON.stringify({ "CFG-RK": `${targets.boardId}:abcdefghijklmnopqrstuv` });
+    state.putBehavior = "ambiguous-applied";
+    let reads = 0;
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      reads++;
+      return reads <= 2 ? Response.json({ result: { data: { version: 22, fields: Object.fromEntries(validFields.map((f) => [f.id, f])) } } }) : new Response("refused", { status: 403 });
+    }));
+    try {
+      const snapshot = await captureReconciliationSnapshot(client, pluginId);
+      const error = await updateResultCardSafely(client, pluginId, snapshot, report).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(TrelloApiError);
+      expect((error as TrelloApiError).outcomeUnknown).toBe(true);
+    } finally { vi.unstubAllGlobals(); }
+  });
+  it("never starts a write if remote pre-write verification fails", async () => {
+    const { client, state, update } = makeClient();
+    state.boardConfigValue = JSON.stringify({ "CFG-RK": `${targets.boardId}:abcdefghijklmnopqrstuv` });
+    let reads = 0;
+    vi.stubGlobal("fetch", vi.fn(async () => ++reads === 1
+      ? Response.json({ result: { data: { version: 22, fields: Object.fromEntries(validFields.map((f) => [f.id, f])) } } })
+      : new Response("refused", { status: 403 })));
+    try {
+      const snapshot = await captureReconciliationSnapshot(client, pluginId);
+      await expect(updateResultCardSafely(client, pluginId, snapshot, report)).rejects.toThrow();
+      expect(update).not.toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); }
+  });
   it("replaces managed labels, preserves surrounding content, and uses Vietnam time", () => {
     const oldDescription = [
       "Owner note",
@@ -356,7 +402,7 @@ describe("result-card output and safe writer", () => {
       } else if (change === "card pluginData") {
         state.sourceValue = "synthetic-updated-fd-payload";
       } else if (change === "board CFG") {
-        state.boardConfigValue = "synthetic-updated-cfg-payload";
+        state.boardConfigValue = JSON.stringify({ ...JSON.parse(state.boardConfigValue), marker: "changed" });
       } else {
         const [sourceCard] = state.paidCards;
         if (!sourceCard) {

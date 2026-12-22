@@ -3,7 +3,8 @@ import type { ReconciliationExecution, ReconciliationRequest } from "./app.js";
 import {
   AmazingFieldsConfigError,
   inspectAmazingFieldsCard,
-  parseAmazingFieldsConfig,
+  resolveAmazingFieldsConfig,
+  type AmazingFieldsConfig,
 } from "./trello/amazing-fields.js";
 import { reconcilePaidCards } from "./domain/reconcile.js";
 import type {
@@ -76,6 +77,7 @@ interface LoadedPaidCard {
 
 interface LoadedReconciliationSnapshot extends ReconciliationSnapshot {
   boardPluginData: TrelloPluginData[];
+  fieldsConfig: AmazingFieldsConfig;
   paidCards: LoadedPaidCard[];
 }
 
@@ -121,6 +123,7 @@ async function loadReconciliationSnapshot(
   client: ResultCardServiceClient,
   pluginId: string,
   commentId?: string,
+  resolveConfig?: (records: TrelloPluginData[], boardId: string) => Promise<AmazingFieldsConfig>,
 ): Promise<LoadedReconciliationSnapshot> {
   const targets = await client.verifyConfiguredTargets();
   const resultCard = await client.getCard(targets.resultCardId);
@@ -163,6 +166,9 @@ async function loadReconciliationSnapshot(
     client.getBoardPluginData(targets.boardId),
     client.getBoardCards(targets.boardId),
   ]);
+  const fieldsConfig = await (resolveConfig
+    ? resolveConfig(boardPluginData, targets.boardId)
+    : resolveAmazingFieldsConfig(boardPluginData, pluginId, targets.boardId));
   if (boardCards.some((card) => card.idBoard !== targets.boardId)) {
     throw new ReconciliationConflictError();
   }
@@ -190,6 +196,7 @@ async function loadReconciliationSnapshot(
   const sourceFingerprint = digest(
     JSON.stringify({
       boardPluginDataDigest: fingerprintPluginData(boardPluginData, pluginId),
+      config: [...fieldsConfig.fields].map(([name, field]) => ({ name, id: field.id, type: field.type, options: field.options ? [...field.options] : null })),
       paidCards: cardSnapshot,
     }),
   );
@@ -200,6 +207,7 @@ async function loadReconciliationSnapshot(
     resultCardUrl: resultCardUrl(resultCard),
     sourceFingerprint,
     boardPluginData,
+    fieldsConfig,
     paidCards,
     ...(commentId === undefined ? {} : { commentId, commentAuthorId }),
   };
@@ -282,11 +290,14 @@ export async function updateResultCardSafely(
       throw error;
     }
 
-    const afterWriteSnapshot = await captureReconciliationSnapshot(
-      client,
-      pluginId,
-      initialSnapshot.commentId,
-    );
+    let afterWriteSnapshot: ReconciliationSnapshot;
+    try {
+      afterWriteSnapshot = await captureReconciliationSnapshot(client, pluginId, initialSnapshot.commentId);
+    } catch {
+      // The write may have committed; an unavailable verification must not
+      // turn that uncertain outcome into a definite configuration failure.
+      throw error;
+    }
     if (
       afterWriteSnapshot.resultCardDescription === description &&
       afterWriteSnapshot.sourceFingerprint === initialSnapshot.sourceFingerprint &&
@@ -421,6 +432,7 @@ export async function executeReconciliation(
       errorName?: string;
       issueSummary?: string;
       archivedPaidCount?: number;
+      reason?: string;
     } = {},
   ): void => {
     const level =
@@ -447,8 +459,24 @@ export async function executeReconciliation(
   const trelloReadStartedAt = stageStarted("trello_read");
   let loaded: LoadedReconciliationSnapshot;
   try {
-    loaded = await loadReconciliationSnapshot(options.client, options.pluginId, options.request?.commentId);
+    loaded = await loadReconciliationSnapshot(options.client, options.pluginId, options.request?.commentId, async (records, boardId) => {
+      const started = stageStarted("amazing_fields_config");
+      try {
+        const config = await resolveAmazingFieldsConfig(records, options.pluginId, boardId);
+        stageCompleted("amazing_fields_config", started, "passed");
+        return config;
+      } catch (error) {
+        stageCompleted("amazing_fields_config", started, "failed", error instanceof AmazingFieldsConfigError
+          ? { code: "INVALID_AMAZING_FIELDS_CONFIGURATION", reason: error.reason }
+          : { code: "CONFIGURATION_CHECK_FAILED", errorName: safeErrorName(error) });
+        throw error;
+      }
+    });
   } catch (error) {
+    if (error instanceof AmazingFieldsConfigError) {
+      stageCompleted("trello_read", trelloReadStartedAt, "failed", { code: "INVALID_AMAZING_FIELDS_CONFIGURATION", reason: error.reason });
+      return apiFailure(502, "INVALID_AMAZING_FIELDS_CONFIGURATION");
+    }
     stageCompleted(
       "trello_read",
       trelloReadStartedAt,
@@ -475,36 +503,7 @@ export async function executeReconciliation(
     paidCardCount: loaded.paidCards.length,
   });
 
-  const configStartedAt = stageStarted("amazing_fields_config");
-  let fieldsConfig;
-  try {
-    fieldsConfig = parseAmazingFieldsConfig(
-      loaded.boardPluginData,
-      options.pluginId,
-      loaded.targets.boardId,
-    );
-  } catch (error) {
-    if (error instanceof AmazingFieldsConfigError) {
-      stageCompleted(
-        "amazing_fields_config",
-        configStartedAt,
-        "failed",
-        { code: "INVALID_AMAZING_FIELDS_CONFIGURATION" },
-      );
-      return apiFailure(502, "INVALID_AMAZING_FIELDS_CONFIGURATION");
-    }
-    stageCompleted(
-      "amazing_fields_config",
-      configStartedAt,
-      "failed",
-      {
-        code: "CONFIGURATION_CHECK_FAILED",
-        errorName: safeErrorName(error),
-      },
-    );
-    throw error;
-  }
-  stageCompleted("amazing_fields_config", configStartedAt, "passed");
+  const fieldsConfig = loaded.fieldsConfig;
 
   const validationStartedAt = stageStarted("paid_card_validation");
   const paidCards: PaidCardInput[] = [];
@@ -685,6 +684,10 @@ export async function executeReconciliation(
       },
     };
   } catch (error) {
+    if (error instanceof AmazingFieldsConfigError) {
+      stageCompleted("result_card_write", resultWriteStartedAt, "failed", { code: "INVALID_AMAZING_FIELDS_CONFIGURATION", reason: error.reason });
+      return apiFailure(502, "INVALID_AMAZING_FIELDS_CONFIGURATION");
+    }
     if (error instanceof ResultCardDescriptionLimitError || error instanceof ResultCommentLimitError) {
       stageCompleted(
         "result_card_write",

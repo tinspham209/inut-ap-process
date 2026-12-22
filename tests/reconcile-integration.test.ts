@@ -22,7 +22,7 @@ import {
 
 const testTime = new Date("2026-09-29T12:00:00.000Z");
 const boardIdInput = "Board1234";
-const canonicalBoardId = "canonical-board-id";
+const canonicalBoardId = "0123456789abcdef01234567";
 const paidListId = "synthetic-paid-list-id";
 const resultListId = "synthetic-result-list-id";
 const resultCardIdInput = "Resu1234";
@@ -382,6 +382,9 @@ function createScenario(options: ScenarioOptions = {}) {
         config: { ...config, boardId: canonicalBoardId },
       }).boardPluginData;
     },
+    useReadKey() {
+      boardPluginData = [{ idPlugin: syntheticPluginId, value: JSON.stringify({ "CFG-RK": `${canonicalBoardId}:abcdefghijklmnopqrstuv` }) }];
+    },
   };
 }
 
@@ -407,6 +410,37 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 describe("full reconciliation integration with fake HTTP", () => {
+  it("resolves remote configuration and preserves the HTTP success and 422 contracts", async () => {
+    const remote = vi.fn(async () => Response.json({ result: { data: { version: 22, fields: Object.fromEntries(validFields.map((f) => [f.id, f])) } } }));
+    vi.stubGlobal("fetch", remote);
+    try {
+      const valid = createScenario();
+      valid.useReadKey();
+      expect((await postReconcile(valid.app)).status).toBe(200);
+      const invalid = createScenario({ cards: [{ id: "missing-date", cardData: { ...defaultCardData(), [fieldIds.paymentDate]: null } }] });
+      invalid.useReadKey();
+      const response = await postReconcile(invalid.app);
+      expect(response.status).toBe(422);
+      expect(await response.json()).toMatchObject({ code: "INVALID_PAID_CARD_DATA", notification: { status: "sent" } });
+      expect(invalid.state.putTargets).toHaveLength(0);
+    } finally { vi.unstubAllGlobals(); }
+  });
+  it("reports a sanitized remote configuration failure without writes", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("read-key-secret financial-sentinel", { status: 403 })));
+    try {
+      const scenario = createScenario();
+      scenario.useReadKey();
+      const response = await postReconcile(scenario.app);
+      expect(response.status).toBe(502);
+      expect(await response.json()).toMatchObject({ code: "INVALID_AMAZING_FIELDS_CONFIGURATION" });
+      expect(scenario.state.putTargets).toHaveLength(0);
+      const logs = scenario.state.logs.join("\n");
+      expect(logs).toContain("CONFIG_SERVICE_FAILED");
+      expect(scenario.state.logs.map((line) => JSON.parse(line)).some((entry) => entry.event === "reconciliation.stage.completed" && entry.stage === "amazing_fields_config" && entry.status === "failed")).toBe(true);
+      expect(logs).not.toContain("abcdefghijklmnopqrstuv");
+      expect(logs).not.toContain("financial-sentinel");
+    } finally { vi.unstubAllGlobals(); }
+  });
   it("calculates a historical range and updates only the selected comment", async () => {
     const scenario = createScenario({
       cards: [

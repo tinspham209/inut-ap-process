@@ -1,6 +1,6 @@
 import {
   AmazingFieldsConfigError,
-  parseAmazingFieldsConfig,
+  resolveAmazingFieldsConfig,
 } from "./trello/amazing-fields.js";
 import {
   TrelloApiError,
@@ -69,7 +69,7 @@ export async function checkRuntimeConfiguration(options: {
 
   try {
     const pluginData = await options.client.getBoardPluginData(targets.boardId);
-    parseAmazingFieldsConfig(pluginData, options.pluginId, targets.boardId);
+    await resolveAmazingFieldsConfig(pluginData, options.pluginId, targets.boardId);
     checks.push({
       name: "amazing_fields_board_config",
       status: "passed",
